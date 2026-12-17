@@ -550,6 +550,52 @@ describe('wiki-page 入口挂点', () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('复制这段'));
   });
 
+  it('Wiki 撤回修改支持取消和重发，且不串到主对话', async () => {
+    await enterWiki();
+    const mainSessionId = `main-${WIKI_SID}`;
+    const mainMessage = appendMessage(mainSessionId, 'user', '主对话原消息');
+    sessionStore.set({ activeSessionId: mainSessionId });
+    const original = appendMessage(WIKI_SID, 'user', '原始 Wiki 问题');
+    appendMessage(WIKI_SID, 'assistant', '原始 Wiki 回答');
+    const panel = document.querySelector<HTMLElement>('[data-wiki-agent-panel]')!;
+    const input = panel.querySelector<HTMLTextAreaElement>('[data-composer-input]')!;
+
+    await vi.waitFor(() => expect(panel.querySelector(`[data-edit="${original.id}"]`)).not.toBeNull());
+    panel.querySelector<HTMLButtonElement>(`[data-edit="${original.id}"]`)!.click();
+
+    await vi.waitFor(() => expect(input.value).toBe('原始 Wiki 问题'));
+    expect(sessionStore.get().editFromIdx[WIKI_SID]).toBe(0);
+    expect(sessionStore.get().activeSessionId).toBe(mainSessionId);
+    expect(sessionStore.get().editFromIdx[mainSessionId]).toBeUndefined();
+    await vi.waitFor(() => expect(panel.querySelector('[data-wiki-agent-messages]')?.textContent)
+      .not.toContain('原始 Wiki 回答'));
+
+    panel.querySelector<HTMLButtonElement>('[data-composer-edit-cancel]')!.click();
+    await vi.waitFor(() => expect(sessionStore.get().editFromIdx[WIKI_SID]).toBeUndefined());
+    expect(input.value).toBe('');
+    await vi.waitFor(() => expect(panel.querySelector('[data-wiki-agent-messages]')?.textContent)
+      .toContain('原始 Wiki 回答'));
+
+    panel.querySelector<HTMLButtonElement>(`[data-edit="${original.id}"]`)!.click();
+    await vi.waitFor(() => expect(input.value).toBe('原始 Wiki 问题'));
+    input.value = '修改后的 Wiki 问题';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    socket().send.mockClear();
+    panel.querySelector<HTMLButtonElement>('[data-composer-send]')!.click();
+
+    await vi.waitFor(() => expect(socket().send).toHaveBeenCalled());
+    const payload = socket().send.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(payload.session_id).toBe(WIKI_SID);
+    expect(payload.query).toBe('修改后的 Wiki 问题');
+    expect(payload.wiki_kb_id).toBe('default');
+    await vi.waitFor(() => expect(sessionStore.get().editFromIdx[WIKI_SID]).toBeUndefined());
+    const wikiMessages = messageStore.get().messages[WIKI_SID] ?? [];
+    expect(wikiMessages.some(({ id }) => id === original.id)).toBe(false);
+    expect(wikiMessages.some(({ content }) => content === '原始 Wiki 回答')).toBe(false);
+    expect(wikiMessages.some(({ content }) => content === '修改后的 Wiki 问题')).toBe(true);
+    expect(messageStore.get().messages[mainSessionId]).toEqual([mainMessage]);
+  });
+
   it('历史对话浮层支持删除非当前会话', async () => {
     uiStore.set({ activeTab: 'wiki' });
     await refreshWikiData();

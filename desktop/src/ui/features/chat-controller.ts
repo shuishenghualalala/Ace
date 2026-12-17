@@ -2429,16 +2429,26 @@ function stopGenerationNow(sessionId: string, requestId: string | null, trackOut
   void refreshKanbanBoard();
 }
 
-/** 撤回修改一条用户消息：中断当前工作流 → 删掉该消息及之后所有内容 → 文本回到输入框 →
- *  发送按钮红色高亮，等用户改完重新发送。 */
-export function withdrawMessage(msgId: string): void {
-  const sessionId = state.activeSessionId;
-  if (!sessionId) return;
-  withCurrentStopTarget(sessionId, (requestId) => withdrawMessageNow(sessionId, msgId, requestId));
+export interface ConversationEditTarget {
+  sessionId: string;
+  input: HTMLTextAreaElement | null;
+  isCurrent(): boolean;
 }
 
-function withdrawMessageNow(sessionId: string, msgId: string, requestId: string | null): void {
-  if (state.activeSessionId !== sessionId) return;
+/** 撤回修改一条用户消息：中断当前工作流，隐藏该回合并把文本回填到对应输入框。 */
+export function withdrawMessage(msgId: string, target?: ConversationEditTarget): void {
+  const sessionId = target?.sessionId ?? state.activeSessionId;
+  if (!sessionId) return;
+  withCurrentStopTarget(sessionId, (requestId) => withdrawMessageNow(sessionId, msgId, requestId, target));
+}
+
+function withdrawMessageNow(
+  sessionId: string,
+  msgId: string,
+  requestId: string | null,
+  target?: ConversationEditTarget,
+): void {
+  if (target ? !target.isCurrent() : state.activeSessionId !== sessionId) return;
   const list = state.messages[sessionId];
   const idx = list.findIndex((m) => m.id === msgId);
   if (idx < 0 || list[idx].role !== 'user') return;
@@ -2463,30 +2473,34 @@ function withdrawMessageNow(sessionId: string, msgId: string, requestId: string 
   setEditFrom(sessionId, idx);
 
   // 6. 回填输入框
-  const input = queryPrimaryComposer<HTMLTextAreaElement>('[data-composer-input]');
+  const input = target ? target.input : queryPrimaryComposer<HTMLTextAreaElement>('[data-composer-input]');
   if (input) {
     input.value = content;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.focus();
   }
 
-  // 7. 显示「正在编辑」提示条 + 重新渲染（保持对话流页面，不切欢迎页）
-  updateComposerControls();
-  renderChat();
+  // 主对话在这里重绘；内嵌面板订阅同一组 stores，自行重绘消息和编辑提示条。
+  if (!target) {
+    updateComposerControls();
+    renderChat();
+  }
 }
 
 /** 取消编辑：还原被隐藏的内容（editFromIdx 清掉即可，因为从没真正删除过）。 */
-export function cancelEdit(): void {
-  const sessionId = state.activeSessionId;
-  if (!sessionId) return;
+export function cancelEdit(target?: ConversationEditTarget): void {
+  const sessionId = target?.sessionId ?? state.activeSessionId;
+  if (!sessionId || (target && !target.isCurrent())) return;
   setEditFrom(sessionId, null);
-  const input = queryPrimaryComposer<HTMLTextAreaElement>('[data-composer-input]');
+  const input = target ? target.input : queryPrimaryComposer<HTMLTextAreaElement>('[data-composer-input]');
   if (input) {
     input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  updateComposerControls();
-  renderChat();
+  if (!target) {
+    updateComposerControls();
+    renderChat();
+  }
 }
 
 function requestRevisionAfterCurrentTurn(sessionId: string): void {

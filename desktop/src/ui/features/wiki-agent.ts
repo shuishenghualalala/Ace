@@ -50,6 +50,8 @@ import {
 } from './attachments';
 import { requireRendererLogin } from './auth-gate';
 import {
+  captureMessageEdit,
+  completeMessageEdit,
   mountConversationPanel,
   type ConversationPanel,
 } from './conversation-panel';
@@ -67,6 +69,7 @@ import {
 } from './session-model';
 import {
   applyChunk,
+  cancelEdit,
   dispatchWs,
   queueChatMessage,
   respondToFollowup,
@@ -77,6 +80,7 @@ import {
   steerQueuedItem,
   subscribeSessions,
   stopGeneration,
+  withdrawMessage,
 } from './chat-controller';
 import {
   featureEventRegistry,
@@ -503,7 +507,9 @@ async function sendEmbeddedPrompt(
 
 async function submitEmbeddedDraft(text: string, kbId: string): Promise<boolean> {
   const draft = embeddedDrafts.get(kbId);
+  const edit = captureMessageEdit(embeddedByKb.get(kbId)?.sessionId ?? null);
   const submitted = await sendEmbeddedPrompt(text, '', kbId);
+  if (submitted && edit) completeMessageEdit(edit);
   if (submitted && draft && embeddedDrafts.get(kbId) === draft) {
     embeddedDrafts.delete(kbId);
     const input = activeEmbeddedKbId === kbId
@@ -915,6 +921,11 @@ export function mountWikiAgentPanel(root: HTMLElement, req: WikiAgentEntryReques
       <div class="mw-attachment-list" data-attachment-preview hidden></div>
     </div>`;
   const getEmbeddedSessionId = (): string | null => embeddedByKb.get(req.kbId)?.sessionId ?? null;
+  const editTarget = (sessionId: string) => ({
+    sessionId,
+    input: conversationHost.querySelector<HTMLTextAreaElement>('[data-composer-input]'),
+    isCurrent: () => getEmbeddedSessionId() === sessionId && conversationHost.isConnected,
+  });
   const panel = mountConversationPanel(conversationHost, {
     containerId: 'wiki-agent-messages',
     getSessionId: getEmbeddedSessionId,
@@ -925,8 +936,10 @@ export function mountWikiAgentPanel(root: HTMLElement, req: WikiAgentEntryReques
         const current = embeddedByKb.get(req.kbId);
         if (current) stopGeneration(current.sessionId);
       },
-      // Wiki 会话没有「撤回编辑」入口（编辑横幅不会出现），取消编辑无需动作。
-      cancelEdit: () => {},
+      cancelEdit: () => {
+        const sessionId = getEmbeddedSessionId();
+        if (sessionId) cancelEdit(editTarget(sessionId));
+      },
       editQueueItem(sessionId, index) {
         const input = conversationHost.querySelector<HTMLTextAreaElement>('[data-composer-input]');
         if (!input) return;
@@ -1045,6 +1058,14 @@ export function mountWikiAgentPanel(root: HTMLElement, req: WikiAgentEntryReques
   }
   root.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    const editBtn = target?.closest<HTMLElement>('.chat-edit-btn');
+    if (editBtn && root.contains(editBtn)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const sessionId = getEmbeddedSessionId();
+      if (sessionId) withdrawMessage(editBtn.getAttribute('data-edit') ?? '', editTarget(sessionId));
+      return;
+    }
     // 消息复制按钮的全局委托绑在 #chat-messages 上，够不到本面板，这里补一份。
     const copyBtn = target?.closest<HTMLElement>('.chat-copy-btn');
     if (copyBtn) {

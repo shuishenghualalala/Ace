@@ -92,9 +92,39 @@ export interface ConversationPanel {
   dispose(): void;
 }
 
-/**
- * 主对话的编辑重发在提交成功后移除原消息，保留等待期间收到的新消息。
- */
+export interface MessageEditSnapshot {
+  sessionId: string;
+  editedMessageId: string;
+  replaced: Set<string>;
+}
+
+export function captureMessageEdit(sessionId: string | null): MessageEditSnapshot | null {
+  const editFrom = sessionId ? state.editFromIdx[sessionId] : null;
+  if (!sessionId || editFrom == null) return null;
+  const messages = state.messages[sessionId] ?? [];
+  const editedMessageId = messages[editFrom]?.id;
+  if (!editedMessageId) return null;
+  return {
+    sessionId,
+    editedMessageId,
+    replaced: new Set(messages.slice(editFrom).map(({ id }) => id)),
+  };
+}
+
+/** 编辑重发成功后移除原回合，保留等待期间收到的新消息。 */
+export function completeMessageEdit(snapshot: MessageEditSnapshot): void {
+  const { sessionId, editedMessageId, replaced } = snapshot;
+  const messages = state.messages[sessionId] ?? [];
+  const currentEdit = state.editFromIdx[sessionId];
+  const isSameEdit = currentEdit != null && messages[currentEdit]?.id === editedMessageId;
+  replaceSessionMessages(sessionId, messages.filter(({ id }) => !replaced.has(id)));
+  for (const id of replaced) {
+    state.userFoldedTurns.delete(id);
+    state.userUnfoldedTurns.delete(id);
+  }
+  if (isSameEdit && state.editFromIdx[sessionId] === currentEdit) setEditFrom(sessionId, null);
+}
+
 export function createMainComposerActions(
   isCompletionOpen?: () => boolean,
 ): ConversationPanelActions {
@@ -104,24 +134,10 @@ export function createMainComposerActions(
       const command = runComposerSlashCommand(text);
       if (command !== undefined) return command;
       const sessionId = state.activeSessionId;
-      const editFrom = sessionId ? state.editFromIdx[sessionId] : null;
-      const editedMessageId = sessionId && editFrom != null
-        ? (state.messages[sessionId] ?? [])[editFrom]?.id : undefined;
-      const replaced = sessionId && editFrom != null
-        ? new Set((state.messages[sessionId] ?? []).slice(editFrom).map(({ id }) => id))
-        : null;
+      const edit = captureMessageEdit(sessionId);
       if (!await sendMessage(text, userMentions, composerCheckpoint)) return false;
-      if (sessionId && replaced) {
-        const messages = state.messages[sessionId] ?? [];
-        const currentEdit = state.editFromIdx[sessionId];
-        const isSameEdit = currentEdit != null && editedMessageId != null
-          && messages[currentEdit]?.id === editedMessageId;
-        replaceSessionMessages(sessionId, messages.filter(({ id }) => !replaced.has(id)));
-        for (const id of replaced) {
-          state.userFoldedTurns.delete(id);
-          state.userUnfoldedTurns.delete(id);
-        }
-        if (isSameEdit && state.editFromIdx[sessionId] === currentEdit) setEditFrom(sessionId, null);
+      if (edit) {
+        completeMessageEdit(edit);
         renderChat();
       }
       return true;
@@ -262,6 +278,7 @@ export function mountConversationPanel(
           && (
             next.busySessions[sessionId] !== prev.busySessions[sessionId]
             || next.books[sessionId] !== prev.books[sessionId]
+            || next.editFromIdx[sessionId] !== prev.editFromIdx[sessionId]
           )
         ) scheduleRender();
       }),
