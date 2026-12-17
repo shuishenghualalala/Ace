@@ -146,546 +146,477 @@ WIKI_MANAGE_TOOLS = [
     "wiki_rename_page",
 ]
 
-_WIKI_ORIENT_SCHEMA = {
-    "name": "wiki_orient",
-    "description": WIKI_ORIENT_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            **_KB_ID_PARAM,
+
+def _tool_schema(
+    name: str,
+    description: str,
+    properties: dict[str, Any] | None = None,
+    required: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": properties or {},
+            "required": required or [],
         },
-        "required": [],
-    },
-}
+    }
 
-_WIKI_BATCH_INGEST_SCHEMA = {
-    "name": "wiki_batch_ingest",
-    "description": WIKI_BATCH_INGEST_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "source_ids": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "可选；指定要处理的 RawSource ID，省略时处理当前 KB 的 parsed sources",
-            },
-            "cursor": {
-                "type": "integer",
-                "description": "批次起始游标，默认 0；继续时传上次返回的 next_cursor",
-                "default": 0,
-            },
-            "batch_size": {
-                "type": "integer",
-                "description": "本次最多处理数量，范围 1-5，默认 5",
-                "default": 5,
-            },
-            "confirmation_id": {
-                "type": "string",
-                "description": "auto_apply=false 时确认整批计划的一次性 ID",
-            },
-            **_KB_ID_PARAM,
+
+_WIKI_ORIENT_SCHEMA = _tool_schema("wiki_orient", WIKI_ORIENT_PROMPT, {**_KB_ID_PARAM})
+
+_WIKI_BATCH_INGEST_SCHEMA = _tool_schema(
+    "wiki_batch_ingest",
+    WIKI_BATCH_INGEST_PROMPT,
+    {
+        "source_ids": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "可选；指定要处理的 RawSource ID，省略时处理当前 KB 的 parsed sources",
         },
-        "required": [],
-    },
-}
-
-_WIKI_SEARCH_SCHEMA = {
-    "name": "wiki_search",
-    "description": WIKI_SEARCH_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "query": {
-                "type": "string",
-                "description": "搜索关键词",
-            },
-            "top_k": {
-                "type": "integer",
-                "description": "返回结果数量上限",
-                "default": 5,
-            },
-            "expand_neighbors": {
-                "type": "boolean",
-                "description": "是否扩展命中页面的一跳关联页面，默认 true",
-                "default": True,
-            },
-            "include_context": {
-                "type": "boolean",
-                "description": "是否生成用于回答的相关正文与 Claim/Evidence 上下文，默认 true",
-                "default": True,
-            },
-            **_KB_ID_PARAM,
+        "cursor": {
+            "type": "integer",
+            "description": "批次起始游标，默认 0；继续时传上次返回的 next_cursor",
+            "default": 0,
         },
-        "required": ["query"],
-    },
-}
-
-_WIKI_READ_SCHEMA = {
-    "name": "wiki_read",
-    "description": WIKI_READ_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "page_id": {
-                "type": "string",
-                "description": "页面 ID",
-            },
-            "include_neighbors": {
-                "type": "boolean",
-                "description": "是否同时返回关联页面，默认 false",
-                "default": False,
-            },
-            "neighbor_limit": {
-                "type": "integer",
-                "description": "最多返回多少个关联页面，范围 1-20，默认 5",
-                "default": 5,
-            },
-            **_KB_ID_PARAM,
+        "batch_size": {
+            "type": "integer",
+            "description": "本次最多处理数量，范围 1-5，默认 5",
+            "default": 5,
         },
-        "required": ["page_id"],
-    },
-}
-
-_WIKI_LINT_SCHEMA = {
-    "name": "wiki_lint",
-    "description": WIKI_LINT_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "deep": {
-                "type": "boolean",
-                "description": "是否进行 LLM 语义检查（矛盾、概念缺口）。默认 false，只做程序化检查（断链、孤立页面、格式、时效性）。",
-                "default": False,
-            },
-            "plan_fixes": {
-                "type": "boolean",
-                "description": "生成可自动修复项的计划和一次性确认卡",
-                "default": False,
-            },
-            "apply_fixes": {
-                "type": "boolean",
-                "description": "使用 confirmation_id 应用上一轮安全修复计划",
-                "default": False,
-            },
-            "confirmation_id": {"type": "string"},
-            **_KB_ID_PARAM,
+        "confirmation_id": {
+            "type": "string",
+            "description": "auto_apply=false 时确认整批计划的一次性 ID",
         },
-        "required": [],
+        **_KB_ID_PARAM,
     },
-}
+)
 
-_WIKI_CREATE_KB_SCHEMA = {
-    "name": "wiki_create_kb",
-    "description": WIKI_CREATE_KB_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "kb_id": {
-                "type": "string",
-                "description": "知识库 ID，支持中文、字母、数字、下划线和连字符",
-            },
-            "name": {
-                "type": "string",
-                "description": "知识库显示名称，默认为 kb_id",
-            },
+_WIKI_SEARCH_SCHEMA = _tool_schema(
+    "wiki_search",
+    WIKI_SEARCH_PROMPT,
+    {
+        "query": {
+            "type": "string",
+            "description": "搜索关键词",
         },
-        "required": ["kb_id"],
-    },
-}
-
-_WIKI_DELETE_KB_SCHEMA = {
-    "name": "wiki_delete_kb",
-    "description": WIKI_DELETE_KB_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "kb_id": {
-                "type": "string",
-                "description": "要删除的知识库 ID",
-            },
-            "confirmation_id": {"type": "string", "description": "用户确认卡返回的一次性确认 ID"},
+        "top_k": {
+            "type": "integer",
+            "description": "返回结果数量上限",
+            "default": 5,
         },
-        "required": ["kb_id"],
-    },
-}
-
-_WIKI_DELETE_SOURCE_SCHEMA = {
-    "name": "wiki_delete_source",
-    "description": WIKI_DELETE_SOURCE_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "source_id": {
-                "type": "string",
-                "description": "要删除的 raw source ID",
-            },
-            "confirmation_id": {"type": "string", "description": "用户确认卡返回的一次性确认 ID"},
-            **_KB_ID_PARAM,
+        "expand_neighbors": {
+            "type": "boolean",
+            "description": "是否扩展命中页面的一跳关联页面，默认 true",
+            "default": True,
         },
-        "required": ["source_id"],
-    },
-}
-
-_WIKI_PARSE_SOURCE_SCHEMA = {
-    "name": "wiki_parse_source",
-    "description": WIKI_PARSE_SOURCE_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "source_id": {
-                "type": "string",
-                "description": "要解析或重新解析的 raw source ID",
-            },
-            "prompt": {
-                "type": "string",
-                "description": "图片或视频理解的自定义提示词（可选）",
-            },
-            "confirmation_id": {
-                "type": "string",
-                "description": "视频外传预检返回的一次性确认 ID",
-            },
-            **_KB_ID_PARAM,
+        "include_context": {
+            "type": "boolean",
+            "description": "是否生成用于回答的相关正文与 Claim/Evidence 上下文，默认 true",
+            "default": True,
         },
-        "required": ["source_id"],
+        **_KB_ID_PARAM,
     },
-}
+    ["query"],
+)
 
-_WIKI_LIST_SOURCES_SCHEMA = {
-    "name": "wiki_list_sources",
-    "description": WIKI_LIST_SOURCES_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "view": {
-                "type": "string",
-                "enum": ["all", "inbox"],
-                "description": "all 列出素材；inbox 仅列当前版本中已解析、系统建议整理且尚未完成整理的素材（含整理失败），默认 all。与 status 取交集；inbox 不包含历史版本",
-                "default": "all",
-            },
-            "status": {
-                "type": "string",
-                "enum": ["all", "parsed", "failed", "pending"],
-                "description": "过滤 parse_status，默认 all",
-                "default": "all",
-            },
-            "limit": {
-                "type": "integer",
-                "description": "最多返回多少条，默认 50",
-                "default": 50,
-            },
-            "include_history": {
-                "type": "boolean",
-                "description": "是否包含已被新版本取代的历史来源，默认 false（仅当前版本）",
-                "default": False,
-            },
-            **_KB_ID_PARAM,
+_WIKI_READ_SCHEMA = _tool_schema(
+    "wiki_read",
+    WIKI_READ_PROMPT,
+    {
+        "page_id": {
+            "type": "string",
+            "description": "页面 ID",
         },
-        "required": [],
+        "include_neighbors": {
+            "type": "boolean",
+            "description": "是否同时返回关联页面，默认 false",
+            "default": False,
+        },
+        "neighbor_limit": {
+            "type": "integer",
+            "description": "最多返回多少个关联页面，范围 1-20，默认 5",
+            "default": 5,
+        },
+        **_KB_ID_PARAM,
     },
-}
+    ["page_id"],
+)
 
-_WIKI_LIST_KBS_SCHEMA = {
-    "name": "wiki_list_kbs",
-    "description": WIKI_LIST_KBS_PROMPT,
-    "parameters": {"type": "object", "properties": {}, "required": []},
-}
+_WIKI_LINT_SCHEMA = _tool_schema(
+    "wiki_lint",
+    WIKI_LINT_PROMPT,
+    {
+        "deep": {
+            "type": "boolean",
+            "description": "是否进行 LLM 语义检查（矛盾、概念缺口）。默认 false，只做程序化检查（断链、孤立页面、格式、时效性）。",
+            "default": False,
+        },
+        "plan_fixes": {
+            "type": "boolean",
+            "description": "生成可自动修复项的计划和一次性确认卡",
+            "default": False,
+        },
+        "apply_fixes": {
+            "type": "boolean",
+            "description": "使用 confirmation_id 应用上一轮安全修复计划",
+            "default": False,
+        },
+        "confirmation_id": {"type": "string"},
+        **_KB_ID_PARAM,
+    },
+)
 
-_WIKI_UPDATE_PAGE_SCHEMA = {
-    "name": "wiki_update_page",
-    "description": WIKI_UPDATE_PAGE_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "page_id": {
-                "type": "string",
-                "description": "要更新的页面 ID",
-            },
-            "content": {
-                "type": "string",
-                "description": "页面 Markdown 内容（可选，传入则完全替换）",
-            },
-            "relations": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "target_page_id": {"type": "string"},
-                        "relation": {"type": "string"},
-                    },
-                    "required": ["target_page_id", "relation"],
+_WIKI_CREATE_KB_SCHEMA = _tool_schema(
+    "wiki_create_kb",
+    WIKI_CREATE_KB_PROMPT,
+    {
+        "kb_id": {
+            "type": "string",
+            "description": "知识库 ID，支持中文、字母、数字、下划线和连字符",
+        },
+        "name": {
+            "type": "string",
+            "description": "知识库显示名称，默认为 kb_id",
+        },
+    },
+    ["kb_id"],
+)
+
+_WIKI_DELETE_KB_SCHEMA = _tool_schema(
+    "wiki_delete_kb",
+    WIKI_DELETE_KB_PROMPT,
+    {
+        "kb_id": {
+            "type": "string",
+            "description": "要删除的知识库 ID",
+        },
+        "confirmation_id": {"type": "string", "description": "用户确认卡返回的一次性确认 ID"},
+    },
+    ["kb_id"],
+)
+
+_WIKI_DELETE_SOURCE_SCHEMA = _tool_schema(
+    "wiki_delete_source",
+    WIKI_DELETE_SOURCE_PROMPT,
+    {
+        "source_id": {
+            "type": "string",
+            "description": "要删除的 raw source ID",
+        },
+        "confirmation_id": {"type": "string", "description": "用户确认卡返回的一次性确认 ID"},
+        **_KB_ID_PARAM,
+    },
+    ["source_id"],
+)
+
+_WIKI_PARSE_SOURCE_SCHEMA = _tool_schema(
+    "wiki_parse_source",
+    WIKI_PARSE_SOURCE_PROMPT,
+    {
+        "source_id": {
+            "type": "string",
+            "description": "要解析或重新解析的 raw source ID",
+        },
+        "prompt": {
+            "type": "string",
+            "description": "图片或视频理解的自定义提示词（可选）",
+        },
+        "confirmation_id": {
+            "type": "string",
+            "description": "视频外传预检返回的一次性确认 ID",
+        },
+        **_KB_ID_PARAM,
+    },
+    ["source_id"],
+)
+
+_WIKI_LIST_SOURCES_SCHEMA = _tool_schema(
+    "wiki_list_sources",
+    WIKI_LIST_SOURCES_PROMPT,
+    {
+        "view": {
+            "type": "string",
+            "enum": ["all", "inbox"],
+            "description": "all 列出素材；inbox 仅列当前版本中已解析、系统建议整理且尚未完成整理的素材（含整理失败），默认 all。与 status 取交集；inbox 不包含历史版本",
+            "default": "all",
+        },
+        "status": {
+            "type": "string",
+            "enum": ["all", "parsed", "failed", "pending"],
+            "description": "过滤 parse_status，默认 all",
+            "default": "all",
+        },
+        "limit": {
+            "type": "integer",
+            "description": "最多返回多少条，默认 50",
+            "default": 50,
+        },
+        "include_history": {
+            "type": "boolean",
+            "description": "是否包含已被新版本取代的历史来源，默认 false（仅当前版本）",
+            "default": False,
+        },
+        **_KB_ID_PARAM,
+    },
+)
+
+_WIKI_LIST_KBS_SCHEMA = _tool_schema("wiki_list_kbs", WIKI_LIST_KBS_PROMPT)
+
+_WIKI_UPDATE_PAGE_SCHEMA = _tool_schema(
+    "wiki_update_page",
+    WIKI_UPDATE_PAGE_PROMPT,
+    {
+        "page_id": {
+            "type": "string",
+            "description": "要更新的页面 ID",
+        },
+        "content": {
+            "type": "string",
+            "description": "页面 Markdown 内容（可选，传入则完全替换）",
+        },
+        "relations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "target_page_id": {"type": "string"},
+                    "relation": {"type": "string"},
                 },
-                "description": "基于稳定页面 ID 的有类型关系（可选，传入则覆盖）",
+                "required": ["target_page_id", "relation"],
             },
-            "tags": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "标签列表（可选，传入则覆盖）",
-            },
-            **_KB_ID_PARAM,
+            "description": "基于稳定页面 ID 的有类型关系（可选，传入则覆盖）",
         },
-        "required": ["page_id"],
-    },
-}
-
-_WIKI_PLAN_INGEST_SCHEMA = {
-    "name": "wiki_plan_ingest",
-    "description": WIKI_PLAN_INGEST_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "force": {
-                "type": "boolean",
-                "description": "仅用户明确要求重新整理或解决旧计划冲突时设为 true；普通重试复用已有计划。",
-                "default": False,
-            },
-            "source_id": {
-                "type": "string",
-                "description": "要分析的 raw source ID",
-            },
-            "chunk_size": {
-                "type": "integer",
-                "description": "长文档分块分析的字符阈值（可选）。未指定时使用系统默认值。",
-            },
-            "use_chunking": {
-                "type": "boolean",
-                "description": "是否强制启用/禁用长文档分块分析（可选）。未指定时按文档长度自动判断。",
-            },
-            **_KB_ID_PARAM,
+        "tags": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "标签列表（可选，传入则覆盖）",
         },
-        "required": ["source_id"],
+        **_KB_ID_PARAM,
     },
-}
+    ["page_id"],
+)
 
-_WIKI_APPLY_INGEST_SCHEMA = {
-    "name": "wiki_apply_ingest",
-    "description": WIKI_APPLY_INGEST_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "source_id": {
-                "type": "string",
-                "description": "要写入的 raw source ID",
-            },
-            "approved_titles": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "（可选）用户确认要写入的页面标题列表；未指定时应用整个 plan",
-            },
-            "confirmation_id": {
-                "type": "string",
-                "description": "wiki_plan_ingest 返回的一次性确认 ID",
-            },
-            "chunk_size": {
-                "type": "integer",
-                "description": "长文档分块分析的字符阈值（可选）。仅在未找到已有 plan、回退到完整 ingest 时生效。",
-            },
-            "use_chunking": {
-                "type": "boolean",
-                "description": "是否强制启用/禁用长文档分块分析（可选）。仅在未找到已有 plan、回退到完整 ingest 时生效。",
-            },
-            **_KB_ID_PARAM,
+_WIKI_PLAN_INGEST_SCHEMA = _tool_schema(
+    "wiki_plan_ingest",
+    WIKI_PLAN_INGEST_PROMPT,
+    {
+        "force": {
+            "type": "boolean",
+            "description": "仅用户明确要求重新整理或解决旧计划冲突时设为 true；普通重试复用已有计划。",
+            "default": False,
         },
-        "required": ["source_id"],
-    },
-}
-
-_WIKI_FETCH_URL_SCHEMA = {
-    "name": "wiki_fetch_url",
-    "description": WIKI_FETCH_URL_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "url": {
-                "type": "string",
-                "description": "要抓取的网页 URL",
-            },
-            "title": {
-                "type": "string",
-                "description": "可选标题，未提供时自动从 URL 提取",
-            },
-            **_KB_ID_PARAM,
+        "source_id": {
+            "type": "string",
+            "description": "要分析的 raw source ID",
         },
-        "required": ["url"],
+        "chunk_size": {
+            "type": "integer",
+            "description": "长文档分块分析的字符阈值（可选）。未指定时使用系统默认值。",
+        },
+        "use_chunking": {
+            "type": "boolean",
+            "description": "是否强制启用/禁用长文档分块分析（可选）。未指定时按文档长度自动判断。",
+        },
+        **_KB_ID_PARAM,
     },
-}
+    ["source_id"],
+)
 
-_WIKI_MAP_SITE_SCHEMA = {
-    "name": "wiki_map_site",
-    "description": (
+_WIKI_APPLY_INGEST_SCHEMA = _tool_schema(
+    "wiki_apply_ingest",
+    WIKI_APPLY_INGEST_PROMPT,
+    {
+        "source_id": {
+            "type": "string",
+            "description": "要写入的 raw source ID",
+        },
+        "approved_titles": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "（可选）用户确认要写入的页面标题列表；未指定时应用整个 plan",
+        },
+        "confirmation_id": {
+            "type": "string",
+            "description": "wiki_plan_ingest 返回的一次性确认 ID",
+        },
+        "chunk_size": {
+            "type": "integer",
+            "description": "长文档分块分析的字符阈值（可选）。仅在未找到已有 plan、回退到完整 ingest 时生效。",
+        },
+        "use_chunking": {
+            "type": "boolean",
+            "description": "是否强制启用/禁用长文档分块分析（可选）。仅在未找到已有 plan、回退到完整 ingest 时生效。",
+        },
+        **_KB_ID_PARAM,
+    },
+    ["source_id"],
+)
+
+_WIKI_FETCH_URL_SCHEMA = _tool_schema(
+    "wiki_fetch_url",
+    WIKI_FETCH_URL_PROMPT,
+    {
+        "url": {
+            "type": "string",
+            "description": "要抓取的网页 URL",
+        },
+        "title": {
+            "type": "string",
+            "description": "可选标题，未提供时自动从 URL 提取",
+        },
+        **_KB_ID_PARAM,
+    },
+    ["url"],
+)
+
+_WIKI_MAP_SITE_SCHEMA = _tool_schema(
+    "wiki_map_site",
+    (
         "发现公开文档目录的候选页面。用 sitemap 和同源链接找 URL，不发布 Source。"
         "将标题和 URL 展示给用户，等用户选择后再调用 wiki_import_site。"
     ),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "url": {"type": "string", "description": "公开文档目录入口"},
-            "path_prefix": {"type": "string", "description": "指定目录，如 /docs"},
-            **_KB_ID_PARAM,
-        },
-        "required": ["url"],
+    {
+        "url": {"type": "string", "description": "公开文档目录入口"},
+        "path_prefix": {"type": "string", "description": "指定目录，如 /docs"},
+        **_KB_ID_PARAM,
     },
-}
+    ["url"],
+)
 
-_WIKI_IMPORT_SITE_SCHEMA = {
-    "name": "wiki_import_site",
-    "description": (
+_WIKI_IMPORT_SITE_SCHEMA = _tool_schema(
+    "wiki_import_site",
+    (
         "将用户从 wiki_map_site 候选中明确选择的公开 URL 逐页导入。"
         "start 需提供用户选择的 URL。resume 继续待处理页，retry 仅处理失败页，"
         "status 查看逐页结果，cancel 停止后续页面。保留已发布来源。"
     ),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "batch_id": {"type": "string", "description": "wiki_map_site 返回的批次 ID"},
-            "action": {"type": "string", "enum": ["start", "resume", "retry", "status", "cancel"]},
-            "urls": {"type": "array", "items": {"type": "string"}, "description": "用户选择的候选 URL"},
-            **_KB_ID_PARAM,
-        },
-        "required": ["batch_id", "action"],
+    {
+        "batch_id": {"type": "string", "description": "wiki_map_site 返回的批次 ID"},
+        "action": {"type": "string", "enum": ["start", "resume", "retry", "status", "cancel"]},
+        "urls": {"type": "array", "items": {"type": "string"}, "description": "用户选择的候选 URL"},
+        **_KB_ID_PARAM,
     },
-}
+    ["batch_id", "action"],
+)
 
-_WIKI_REFRESH_SOURCE_SCHEMA = {
-    "name": "wiki_refresh_source",
-    "description": WIKI_REFRESH_SOURCE_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "source_id": {
-                "type": "string",
-                "description": "要重新抓取的 URL RawSource ID",
-            },
-            **_KB_ID_PARAM,
+_WIKI_REFRESH_SOURCE_SCHEMA = _tool_schema(
+    "wiki_refresh_source",
+    WIKI_REFRESH_SOURCE_PROMPT,
+    {
+        "source_id": {
+            "type": "string",
+            "description": "要重新抓取的 URL RawSource ID",
         },
-        "required": ["source_id"],
+        **_KB_ID_PARAM,
     },
-}
+    ["source_id"],
+)
 
-_WIKI_DIGEST_SCHEMA = {
-    "name": "wiki_digest",
-    "description": WIKI_DIGEST_PROMPT,
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "topic": {"type": "string", "description": "需要比较或综合的主题"},
-            "mode": {
-                "type": "string",
-                "enum": ["auto", "comparison", "synthesis"],
-                "description": "报告类型；默认 auto",
-            },
-            **_KB_ID_PARAM,
+_WIKI_DIGEST_SCHEMA = _tool_schema(
+    "wiki_digest",
+    WIKI_DIGEST_PROMPT,
+    {
+        "topic": {"type": "string", "description": "需要比较或综合的主题"},
+        "mode": {
+            "type": "string",
+            "enum": ["auto", "comparison", "synthesis"],
+            "description": "报告类型；默认 auto",
         },
-        "required": ["topic"],
+        **_KB_ID_PARAM,
     },
-}
+    ["topic"],
+)
 
-_WIKI_CAPTURE_ATTACHMENT_SCHEMA = {
-    "name": "wiki_capture_attachment",
-    "description": "把当前用户通过对话上传的附件复制为不可变 Wiki RawSource。只接受用户 uploads 目录中的附件路径。用户消息中已带附件且需要入库（或基于该附件整理知识）时，第一步就对每个附件调用本工具；附件路径取用户消息开头「附件『文件名』位于: ...」给出的路径，不要猜测，也不要让用户重新上传。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "path": {"type": "string", "description": "本轮附件提示中给出的绝对路径"},
-            "title": {"type": "string", "description": "可选的人类可读标题"},
-            **_KB_ID_PARAM,
+_WIKI_CAPTURE_ATTACHMENT_SCHEMA = _tool_schema(
+    "wiki_capture_attachment",
+    "把当前用户通过对话上传的附件复制为不可变 Wiki RawSource。只接受用户 uploads 目录中的附件路径。用户消息中已带附件且需要入库（或基于该附件整理知识）时，第一步就对每个附件调用本工具；附件路径取用户消息开头「附件『文件名』位于: ...」给出的路径，不要猜测，也不要让用户重新上传。",
+    {
+        "path": {"type": "string", "description": "本轮附件提示中给出的绝对路径"},
+        "title": {"type": "string", "description": "可选的人类可读标题"},
+        **_KB_ID_PARAM,
+    },
+    ["path"],
+)
+
+_WIKI_CAPTURE_TEXT_SCHEMA = _tool_schema(
+    "wiki_capture_text",
+    "把用户粘贴或明确提供的文本保存为不可变 Wiki RawSource，并生成 parsed markdown。",
+    {
+        "title": {"type": "string", "description": "材料标题"},
+        "content": {"type": "string", "description": "要沉淀的原始文本"},
+        "source_platform": {
+            "type": "string",
+            "description": "可选来源平台，如 wechat、zhihu、x、xiaohongshu",
         },
-        "required": ["path"],
-    },
-}
-
-_WIKI_CAPTURE_TEXT_SCHEMA = {
-    "name": "wiki_capture_text",
-    "description": "把用户粘贴或明确提供的文本保存为不可变 Wiki RawSource，并生成 parsed markdown。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "title": {"type": "string", "description": "材料标题"},
-            "content": {"type": "string", "description": "要沉淀的原始文本"},
-            "source_platform": {
-                "type": "string",
-                "description": "可选来源平台，如 wechat、zhihu、x、xiaohongshu",
-            },
-            "source_url": {
-                "type": "string",
-                "description": "可选来源 URL（如网页地址），写入 RawSource.source_url 供溯源",
-            },
-            **_KB_ID_PARAM,
+        "source_url": {
+            "type": "string",
+            "description": "可选来源 URL（如网页地址），写入 RawSource.source_url 供溯源",
         },
-        "required": ["title", "content"],
+        **_KB_ID_PARAM,
     },
-}
+    ["title", "content"],
+)
 
-_WIKI_CAPTURE_SESSION_SCHEMA = {
-    "name": "wiki_capture_session",
-    "description": "把当前会话或当前用户拥有的指定会话整理为不可变 Wiki RawSource。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "session_id": {"type": "string", "description": "可选；默认当前会话"},
-            "title": {"type": "string", "description": "可选材料标题"},
-            **_KB_ID_PARAM,
+_WIKI_CAPTURE_SESSION_SCHEMA = _tool_schema(
+    "wiki_capture_session",
+    "把当前会话或当前用户拥有的指定会话整理为不可变 Wiki RawSource。",
+    {
+        "session_id": {"type": "string", "description": "可选；默认当前会话"},
+        "title": {"type": "string", "description": "可选材料标题"},
+        **_KB_ID_PARAM,
+    },
+)
+
+_WIKI_CREATE_PAGE_SCHEMA = _tool_schema(
+    "wiki_create_page",
+    "在目标知识库新建页面；自动维护导航、日志、搜索索引和摘要状态。",
+    {
+        "title": {"type": "string"},
+        "content": {"type": "string"},
+        "page_type": {
+            "type": "string",
+            "enum": ["entity", "topic", "source", "comparison", "synthesis"],
         },
-        "required": [],
-    },
-}
-
-_WIKI_CREATE_PAGE_SCHEMA = {
-    "name": "wiki_create_page",
-    "description": "在目标知识库新建页面；自动维护导航、日志、搜索索引和摘要状态。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "title": {"type": "string"},
-            "content": {"type": "string"},
-            "page_type": {
-                "type": "string",
-                "enum": ["entity", "topic", "source", "comparison", "synthesis"],
-            },
-            "tags": {"type": "array", "items": {"type": "string"}},
-            "relations": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "target_page_id": {"type": "string"},
-                        "relation": {"type": "string"},
-                    },
-                    "required": ["target_page_id", "relation"],
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "relations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "target_page_id": {"type": "string"},
+                    "relation": {"type": "string"},
                 },
+                "required": ["target_page_id", "relation"],
             },
-            **_KB_ID_PARAM,
         },
-        "required": ["title", "content"],
+        **_KB_ID_PARAM,
     },
-}
+    ["title", "content"],
+)
 
-_WIKI_DELETE_PAGES_SCHEMA = {
-    "name": "wiki_delete_pages",
-    "description": "预检或执行批量删除页面。首次调用不传 confirmation_id，只返回影响和一次性确认 ID。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "page_ids": {"type": "array", "items": {"type": "string"}},
-            "confirmation_id": {"type": "string"},
-            **_KB_ID_PARAM,
-        },
-        "required": ["page_ids"],
+_WIKI_DELETE_PAGES_SCHEMA = _tool_schema(
+    "wiki_delete_pages",
+    "预检或执行批量删除页面。首次调用不传 confirmation_id，只返回影响和一次性确认 ID。",
+    {
+        "page_ids": {"type": "array", "items": {"type": "string"}},
+        "confirmation_id": {"type": "string"},
+        **_KB_ID_PARAM,
     },
-}
+    ["page_ids"],
+)
 
-_WIKI_RENAME_PAGE_SCHEMA = {
-    "name": "wiki_rename_page",
-    "description": "重命名页面并修复正文 wikilink；结构化关系使用页面 ID，无需改写。",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "page_id": {"type": "string"},
-            "new_title": {"type": "string"},
-            **_KB_ID_PARAM,
-        },
-        "required": ["page_id", "new_title"],
+_WIKI_RENAME_PAGE_SCHEMA = _tool_schema(
+    "wiki_rename_page",
+    "重命名页面并修复正文 wikilink；结构化关系使用页面 ID，无需改写。",
+    {
+        "page_id": {"type": "string"},
+        "new_title": {"type": "string"},
+        **_KB_ID_PARAM,
     },
-}
+    ["page_id", "new_title"],
+)
 
 def build_wiki_tools(
     store: WikiStore,

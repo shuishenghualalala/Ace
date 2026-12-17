@@ -164,12 +164,6 @@ export function ancestorPaths(filePath: string): string[] {
   return paths;
 }
 
-export function collectPageIds(node: WikiTreeNode): string[] {
-  if (node.kind === "document") return [];
-  if (node.kind === "page") return [node.page.id];
-  return node.children.flatMap(collectPageIds);
-}
-
 export const TYPE_META: Record<
   WikiPageType,
   { label: string; icon: WikiIconName; shortLabel: string }
@@ -215,11 +209,6 @@ export interface TypeGroup {
   pages: WikiPage[];
 }
 
-export interface TagGroup {
-  tag: string;
-  pages: WikiPage[];
-}
-
 export function groupByType(pages: WikiPage[]): TypeGroup[] {
   const map = new Map<WikiPageType, WikiPage[]>();
   for (const page of pages) {
@@ -234,34 +223,6 @@ export function groupByType(pages: WikiPage[]): TypeGroup[] {
     list.sort((a, b) => b.updated_at - a.updated_at);
     const meta = TYPE_META[type];
     groups.push({ type, label: meta.label, icon: meta.icon, pages: list });
-  }
-  return groups;
-}
-
-export function groupByTags(pages: WikiPage[]): TagGroup[] {
-  const map = new Map<string, WikiPage[]>();
-  const untagged: WikiPage[] = [];
-  for (const page of pages) {
-    if (page.tags.length === 0) {
-      untagged.push(page);
-    } else {
-      for (const tag of page.tags) {
-        const list = map.get(tag) || [];
-        list.push(page);
-        map.set(tag, list);
-      }
-    }
-  }
-  const groups: TagGroup[] = [];
-  const tags = [...map.keys()].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  for (const tag of tags) {
-    const list = map.get(tag)!;
-    list.sort((a, b) => b.updated_at - a.updated_at);
-    groups.push({ tag, pages: list });
-  }
-  if (untagged.length > 0) {
-    untagged.sort((a, b) => b.updated_at - a.updated_at);
-    groups.push({ tag: "未标签", pages: untagged });
   }
   return groups;
 }

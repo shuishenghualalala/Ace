@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from crew.core.interfaces import LLMProvider
 from crew.core.types import Message
@@ -19,6 +20,18 @@ log = get_logger("wiki.llm")
 # Wiki 分块只返回有界的知识单元，不应占用通用 Provider 的超长超时。
 # 两分钟仍足够覆盖常规模型首字延迟，同时避免一个坏块阻塞整篇资料。
 LLM_CALL_TIMEOUT = 120.0
+
+
+def resolve_provider(
+    provider: LLMProvider,
+    resolver: Callable[[str], LLMProvider] | None,
+    owner_account_id: str,
+) -> LLMProvider:
+    if callable(resolver):
+        resolved = resolver(str(owner_account_id or ""))
+        if resolved is not None:
+            return resolved
+    return provider
 
 
 def _is_capacity_error(exc: BaseException) -> bool:

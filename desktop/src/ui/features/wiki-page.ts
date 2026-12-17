@@ -51,6 +51,7 @@ import { maybeStartWikiTourOnce, startWikiTour } from './wiki-tour';
 import { wikiFeatureEnabled } from './wiki-feature';
 import type { PageContribution, PageLifecycleContext } from './page-registry';
 import { disposeWikiAgentPage } from './wiki-agent';
+import { bindPaneSash, createPaneWidthStore } from './wiki-pane';
 
 // ── Wiki Agent 入口（Phase 4） ──
 // 「上传」按钮（打开对话区附件选择）与失败任务「让 AI 处理」共用同一挂点；回调由 index.ts
@@ -127,11 +128,6 @@ export function setWikiAgentKbDeletedHandler(
 
 function currentKbName(): string {
   return view.kbs.find((k) => k.id === view.kbId)?.name || view.kbId || '';
-}
-
-export function currentWikiKnowledgeBase(): { id: string; name: string } | null {
-  const id = String(view.kbId || '').trim();
-  return id ? { id, name: currentKbName() || id } : null;
 }
 
 function fireWikiAgentEntry(assist?: WikiAgentAssist, openAttachment = false): void {
@@ -609,92 +605,6 @@ let wikiLifecycleEpoch = 0;
 
 function wikiLifecycleAvailable(): boolean { return !wikiLifecycleSignal || !wikiLifecycleSignal.aborted; }
 
-// ── 分栏宽度：拖拽 + 双击复位 + localStorage 持久化（知识库面板 / 图谱视图共用一套机制） ──
-
-export interface PaneWidthStore {
-  clamp(w: number): number;
-  load(): number | null;
-  persist(w: number | null): void;
-}
-
-/** localStorage 持久化的分栏宽度存取：clamp = 最小/最大宽度 ∩ 视口比例上限；load 缺失或非法时返回 null。 */
-export function createPaneWidthStore(opts: { key: string; min: number; max?: number; vwFactor: number }): PaneWidthStore {
-  const { key, min, vwFactor } = opts;
-  const max = opts.max ?? Number.POSITIVE_INFINITY;
-  const clamp = (w: number): number => {
-    if (!Number.isFinite(w)) return min;
-    const vwCap = Math.max(min, Math.floor(window.innerWidth * vwFactor));
-    return Math.max(min, Math.min(Math.min(max, vwCap), Math.round(w)));
-  };
-  return {
-    clamp,
-    load() {
-      try {
-        const raw = localStorage.getItem(key);
-        if (!raw) return null;
-        const parsed = parseInt(raw, 10);
-        return Number.isFinite(parsed) ? clamp(parsed) : null;
-      } catch {
-        return null;
-      }
-    },
-    persist(w) {
-      try {
-        if (w == null) localStorage.removeItem(key);
-        else localStorage.setItem(key, String(w));
-      } catch {
-        /* quota / disabled */
-      }
-    },
-  };
-}
-
-/**
- * 分栏把手拖拽：mousedown 起监听 document move/up，拖动中只改内联样式（不重渲染不丢事件），
- * mouseup 提交持久化，双击复位。sign = -1 用于把手在面板左缘的场景（向左拖变宽）。
- * axis = 'y' 用于上下堆叠的组间把手（clientY 驱动，cursor 换 row-resize）。
- */
-export function bindPaneSash(
-  sash: HTMLElement,
-  opts: {
-    sign?: 1 | -1;
-    axis?: 'x' | 'y';
-    startWidth: () => number;
-    onStart?: () => void;
-    onDrag: (w: number) => void;
-    onCommit: (w: number) => void;
-    onReset: () => void;
-  },
-): void {
-  const sign = opts.sign ?? 1;
-  const axis = opts.axis ?? 'x';
-  const resizingClass = axis === 'y' ? 'wiki-resizing-y' : 'wiki-resizing';
-  const coord = (e: MouseEvent): number => (axis === 'y' ? e.clientY : e.clientX);
-  sash.addEventListener('mousedown', (e) => {
-    const startPos = coord(e);
-    const startW = opts.startWidth();
-    let current = startW;
-    sash.classList.add('is-dragging');
-    document.body.classList.add(resizingClass);
-    opts.onStart?.();
-    const onMove = (ev: MouseEvent): void => {
-      current = startW + sign * (coord(ev) - startPos);
-      opts.onDrag(current);
-    };
-    const onUp = (): void => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      sash.classList.remove('is-dragging');
-      document.body.classList.remove(resizingClass);
-      opts.onCommit(current);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-    e.preventDefault();
-  });
-  sash.addEventListener('dblclick', () => opts.onReset());
-}
-
 const WIKI_BROWSER_DEFAULT_WIDTH = 500;
 /** 右侧知识库面板（目录+详情）宽度：可拖拽 + 持久化。 */
 const browserWidthStore = createPaneWidthStore({ key: 'crew.desktop.wikiBrowserWidth.v2', min: 340, max: 1000, vwFactor: 0.7 });
@@ -764,11 +674,6 @@ export function toggleWikiBrowser(): void {
 const loadingDetails = new Set<string>();
 /** 正在加载的 vault 文档名（按文档名；两组可同时各开一份文档）。 */
 const loadingVaultDocs = new Set<string>();
-
-/** 测试钩子：覆盖 view 状态（单测用）。 */
-export function __setWikiViewForTest(patch: Partial<WikiViewState>): void {
-  view = { ...view, ...patch };
-}
 
 /** 视图状态整体复位（登录态变化 / 测试钩子共用，防两处漂移漏清）。 */
 function resetWikiViewState(): void {
@@ -1080,19 +985,6 @@ export function wikiDetailArticleHtml(page: WikiPage, opts: WikiDetailArticleOpt
           <div class="wiki-related-pages__grid">${relationCards}</div>
         </section>`}
     </article>`;
-}
-
-/**
- * 为 wikiDetailArticleHtml 生成的正文挂载点做增量渲染（renderShell 与对话流 overlay 共用）。
- * 返回清理句柄；无挂载点或无正文时返回 null。
- */
-export function mountWikiDetailFold(
-  root: ParentNode,
-  page: WikiPage | null | undefined,
-): FoldedMarkdownHandle | null {
-  const target = root.querySelector<HTMLElement>('[data-wiki-fold-content]');
-  if (!target || !page?.content) return null;
-  return mountFoldedMarkdown(target, page.content);
 }
 
 /** Home.md「推荐问题」小节标题（与后端 store/_filesystem.py 的 _HOME_QUESTIONS_HEADING 同步）。 */

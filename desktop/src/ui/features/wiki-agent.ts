@@ -43,6 +43,7 @@ import {
 } from '../state';
 import { sessionStore } from '../stores/stores';
 import { canSubmitDesktopChat, chatOutbox } from './chat-outbox';
+import { bindPaneSash, createPaneWidthStore } from './wiki-pane';
 import {
   bindFileDrop,
   bindFilePaste,
@@ -166,78 +167,6 @@ const embeddedAttachments = new Map<string, Attachment[]>();
 const embeddedDrafts = new Map<string, { text: string }>();
 /** 已展开为宽栏的 kbId 集合（重挂载后恢复宽度档位）。 */
 const embeddedExpanded = new Set<string>();
-
-// ── 右栏对话面板宽度：可拖拽 + 持久化（与 wiki-page 列表栏同一套 createPaneWidthStore / bindPaneSash 机制） ──
-function createPaneWidthStore(opts: {
-  key: string;
-  min: number;
-  max?: number;
-  vwFactor: number;
-}): {
-  clamp: (width: number) => number;
-  load: () => number | null;
-  persist: (width: number | null) => void;
-} {
-  const clamp = (width: number): number => {
-    const viewportMax = Math.max(opts.min, Math.floor(window.innerWidth * opts.vwFactor));
-    return Math.max(opts.min, Math.min(opts.max ?? Infinity, viewportMax, Math.round(width)));
-  };
-  return {
-    clamp,
-    load: () => {
-      try {
-        const width = Number(localStorage.getItem(opts.key));
-        return Number.isFinite(width) && width > 0 ? clamp(width) : null;
-      } catch {
-        return null;
-      }
-    },
-    persist: (width) => {
-      try {
-        if (width === null) localStorage.removeItem(opts.key);
-        else localStorage.setItem(opts.key, String(width));
-      } catch {
-        // localStorage unavailable: keep the current in-memory width.
-      }
-    },
-  };
-}
-
-function bindPaneSash(
-  sash: HTMLElement,
-  options: {
-    sign?: 1 | -1;
-    startWidth: () => number;
-    onStart?: () => void;
-    onDrag: (width: number) => void;
-    onCommit: (width: number) => void;
-    onReset: () => void;
-  },
-): void {
-  sash.addEventListener('mousedown', (event) => {
-    const startX = event.clientX;
-    const startWidth = options.startWidth();
-    let currentWidth = startWidth;
-    const onMove = (moveEvent: MouseEvent): void => {
-      currentWidth = startWidth + (options.sign ?? 1) * (moveEvent.clientX - startX);
-      options.onDrag(currentWidth);
-    };
-    const onUp = (): void => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      sash.classList.remove('is-dragging');
-      document.body.classList.remove('wiki-resizing');
-      options.onCommit(currentWidth);
-    };
-    sash.classList.add('is-dragging');
-    document.body.classList.add('wiki-resizing');
-    options.onStart?.();
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-    event.preventDefault();
-  });
-  sash.addEventListener('dblclick', options.onReset);
-}
 
 const agentWidthStore = createPaneWidthStore({ key: 'crew.desktop.wikiAgentWidth.v1', min: 280, max: 760, vwFactor: 0.6 });
 let activeEmbeddedRoot: HTMLElement | null = null;

@@ -94,8 +94,3 @@ export function mountWikiEditor(options: WikiEditorOptions): WikiEditorHandle {
     flush: () => markdownForStorage(editor.getMarkdown()),
   };
 }
-
-export const __wikiEditorTest = {
-  markdownForEditor,
-  markdownForStorage,
-};

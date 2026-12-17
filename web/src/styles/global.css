@@ -6972,66 +6972,6 @@ button { font-family: inherit; cursor: pointer; }
   border-top: 1px solid var(--border);
 }
 
-/* WikiEditor */
-.wiki-editor {
-  padding: 24px;
-}
-.wiki-editor__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-  padding-right: 32px;
-}
-.wiki-editor__header h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-1);
-}
-.wiki-editor__field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 14px;
-}
-.wiki-editor__field label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-2);
-}
-.wiki-editor__field input,
-.wiki-editor__field select,
-.wiki-editor__field textarea {
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text-1);
-  font-size: 13px;
-  outline: none;
-}
-.wiki-editor__field input:focus,
-.wiki-editor__field select:focus,
-.wiki-editor__field textarea:focus {
-  border-color: var(--accent);
-}
-.wiki-editor__field textarea {
-  resize: vertical;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  line-height: 1.6;
-}
-.wiki-editor__row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.wiki-editor__actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 8px;
-}
-
 /* Wiki cards panel inside AgentTurn */
 .wiki-cards-panel {
   margin: 12px 0;

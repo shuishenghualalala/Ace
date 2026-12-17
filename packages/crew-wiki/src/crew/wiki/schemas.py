@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 PageType = Literal["entity", "topic", "source", "comparison", "synthesis"]
@@ -68,14 +68,6 @@ def _valid_extraction_state(value: Any) -> str:
 def _serializable_repr(self) -> dict[str, Any]:
     """默认 to_dict：递归 asdict（适合无嵌套 dataclass 的纯数据类）。"""
     return asdict(self)
-
-
-def _deserialize_from_dict(cls: type, data: dict[str, Any]) -> dict[str, Any]:
-    """从 dict 中提取与 dataclass 字段同名的键，仅此而已。
-    调用方在返回的 kwargs 上做类型转换后再 cls(**kwargs)。
-    """
-    field_names = {f.name for f in fields(cls)}
-    return {k: v for k, v in data.items() if k in field_names}
 
 
 @dataclass

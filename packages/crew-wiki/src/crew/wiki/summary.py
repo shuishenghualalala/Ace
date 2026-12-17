@@ -19,7 +19,7 @@ from crew.state.logging import get_logger
 
 from .schemas import HomeIntro, WikiPage
 from .store import WikiStore
-from ._llm import chat_text
+from ._llm import chat_text, resolve_provider
 
 log = get_logger("wiki.summary")
 
@@ -116,12 +116,7 @@ class WikiSummarizer:
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     def _provider_for_owner(self, owner_account_id: str) -> LLMProvider:
-        resolver = self.provider_for_owner
-        if callable(resolver):
-            resolved = resolver(str(owner_account_id or ""))
-            if resolved is not None:
-                return resolved
-        return self.provider
+        return resolve_provider(self.provider, self.provider_for_owner, owner_account_id)
 
     def _key(self, owner_account_id: str, kb_id: str) -> tuple[str, str]:
         return (owner_account_id or "", kb_id or "default")

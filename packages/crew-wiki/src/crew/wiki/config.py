@@ -13,6 +13,14 @@ from crew.state.retrieval_config import (
 )
 
 
+def _bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
 @dataclass
 class WikiStorageConfig:
     """Wiki 数据目录配置。
@@ -61,13 +69,6 @@ class WikiMultimodalConfig:
         if not isinstance(raw, dict):
             return cls()
 
-        def _bool(value: Any, default: bool) -> bool:
-            if isinstance(value, bool):
-                return value
-            if isinstance(value, str):
-                return value.strip().lower() in {"1", "true", "yes", "on"}
-            return default
-
         return cls(
             enabled=_bool(raw.get("enabled"), True),
             auto_image=_bool(raw.get("auto_image"), True),
@@ -93,13 +94,6 @@ class WikiIngestConfig:
     def from_raw(cls, raw: Any) -> "WikiIngestConfig":
         if not isinstance(raw, dict):
             return cls()
-
-        def _bool(value: Any, default: bool) -> bool:
-            if isinstance(value, bool):
-                return value
-            if isinstance(value, str):
-                return value.strip().lower() in {"1", "true", "yes", "on"}
-            return default
 
         return cls(
             auto_apply=_bool(raw.get("auto_apply"), False),
@@ -164,13 +158,6 @@ class WikiConfig:
         """从 config.yaml 的 wiki 节构造配置。"""
         if not isinstance(raw, dict):
             return cls()
-
-        def _bool(value: Any, default: bool) -> bool:
-            if isinstance(value, bool):
-                return value
-            if isinstance(value, str):
-                return value.strip().lower() in {"1", "true", "yes", "on"}
-            return default
 
         mm_raw = raw.get("multimodal")
         ingest_raw = raw.get("ingest")

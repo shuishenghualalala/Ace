@@ -54,7 +54,6 @@
 @import './expert-hub.css' layer(features);
 @import './agent-hub.css' layer(features);
 @import './capability-hub.css' layer(features);
-@import './wiki-workspace.css' layer(features);
 @import './security-center.css' layer(features);
 @import './tracing.css' layer(features);
 @import './system-page.css' layer(features);

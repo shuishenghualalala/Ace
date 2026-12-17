@@ -1,8 +1,6 @@
 import type { BackendConfig } from '../backend-client';
 import { state, type TabKey } from '../state';
 
-export const WIKI_DISABLED_MESSAGE = 'Wiki 功能暂未开放，请联系管理员开启。';
-
 /** Wiki 在 /api/config feature_capabilities 能力快照中的 feature id（与后端 Runtime 约定一致）。 */
 export const WIKI_FEATURE_ID = 'product.wiki';
 

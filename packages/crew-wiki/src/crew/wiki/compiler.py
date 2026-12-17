@@ -35,7 +35,7 @@ from .schemas import (
 from .sources import SOURCE_DIRS
 from .store import WikiStore
 from .store._ids import filename_from_title, page_id, source_page_id, unique_file_path
-from ._llm import _is_capacity_error, chat_text
+from ._llm import _is_capacity_error, chat_text, resolve_provider
 from ._utils import normalize_page_key
 from .summary import WikiSummarizer
 
@@ -891,12 +891,7 @@ class WikiCompiler:
             self._task_factory = previous
 
     def _provider_for_owner(self, owner_account_id: str) -> LLMProvider:
-        resolver = self.provider_for_owner
-        if callable(resolver):
-            resolved = resolver(str(owner_account_id or ""))
-            if resolved is not None:
-                return resolved
-        return self.provider
+        return resolve_provider(self.provider, self.provider_for_owner, owner_account_id)
 
     def init_kb(self, owner_account_id: str, kb_id: str = "default") -> None:
         """初始化 Wiki 目录结构。"""
@@ -2552,51 +2547,19 @@ class WikiCompiler:
             for value in (top.get("contradictions") or [])
             if str(value).strip()
         ]
-        existing = self.store.resolve_page(
-            title,
+        return self._ensure_page(
             "topic",
-            aliases,
-            owner_account_id=owner_account_id,
-            kb_id=kb_id,
-        )
-        content = _build_topic_content(top)
-        if existing:
-            existing.content = _merge_content(existing.content, content)
-            if source_id not in existing.sources:
-                existing.sources.append(source_id)
-            existing.aliases = list(
-                dict.fromkeys([*existing.aliases, *aliases, title])
-            )
-            _apply_page_quality(
-                existing,
-                claims,
-                confidence=confidence,
-                contested=contested,
-                contradictions=contradictions,
-            )
-            existing.updated_at = time.time()
-            return self.store.update(existing, owner_account_id, kb_id) or existing
-
-        page = WikiPage(
-            id=page_id("topic", title),
-            page_type="topic",
-            title=title,
-            content=content,
-            file_path="",
-            sources=[source_id],
-            tags=[],
-            created_at=time.time(),
-            updated_at=time.time(),
+            title,
+            _build_topic_content(top),
+            source_id,
             aliases=aliases,
-        )
-        _apply_page_quality(
-            page,
-            claims,
+            claims=claims,
             confidence=confidence,
             contested=contested,
             contradictions=contradictions,
+            owner_account_id=owner_account_id,
+            kb_id=kb_id,
         )
-        return self.store.save_page(page, owner_account_id, kb_id)
 
     def _apply_relationships(
         self,
