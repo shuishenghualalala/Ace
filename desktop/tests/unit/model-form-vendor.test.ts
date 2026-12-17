@@ -343,6 +343,24 @@ describe('保存模型', () => {
     expect(el('model-connect-title').textContent).toBe('编辑：deepseek-v4-flash');
   });
 
+  it('必填校验聚焦首个错误字段并在字段旁提示', () => {
+    openModelConfigModal();
+    const input = el<HTMLInputElement>('cfg-model-id');
+    input.value = '';
+    input.scrollIntoView = vi.fn();
+
+    el<HTMLButtonElement>('cfg-model-save').click();
+
+    expect(document.activeElement).toBe(input);
+    expect(input.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    const inlineError = document.getElementById('cfg-model-id-error');
+    expect(inlineError?.textContent).toBe('请填写模型 ID');
+    expect(input.getAttribute('aria-describedby')).toBe('cfg-model-id-error');
+    expect(el('cfg-model-error').textContent).toBe('请填写模型 ID');
+    expect(el('cfg-model-error').hidden).toBe(true);
+  });
+
   it('编辑目录模型时保留已有密钥，失败后可用原表单重试', async () => {
     const put = vi.spyOn(backendApi, 'updateModel')
       .mockRejectedValueOnce(new Error('配置写入失败'))

@@ -24,7 +24,7 @@
  *      点击直接把问题发给 Wiki Agent（decorateHomeQuestions + [data-wiki-ask] 委托）
  *
  * 边界态：未登录显示登录引导态（不发请求）；没有任何 KB 时自动初始化 default
- * （对齐 web WikiHub，后端幂等，只自动试一次，失败靠重新进入本页重试）。
+ * （对齐 web WikiHub，后端幂等；自动初始化失败后可在页内重新加载）。
  *
  * 行为对齐 web 端 WikiHub / WikiTimelineView / WikiFileTree / WikiTypeView / WikiPageView / WikiGraphView；
  * 文件树构建逻辑移植自 web/src/lib/wikiTree.ts（纯逻辑，无 React 依赖）。
@@ -591,7 +591,7 @@ let view: WikiViewState = initialViewState();
 
 /** 加载代际：切 KB / 整页重载后作废旧请求的回包，避免 stale 数据覆盖新列表。 */
 let loadSeq = 0;
-/** 「无 KB 时自动初始化 default」是否已尝试过（对齐 web WikiHub：只自动试一次，失败靠重新进入本页重试）。 */
+/** 「无 KB 时自动初始化 default」是否已尝试过；用户手动重试时复位。 */
 let autoInitAttempted = false;
 /** 本次登录期间已完成幂等初始化的 KB；用于补齐旧 KB 缺失的 Vault 根文件。 */
 const initializedKbIds = new Set<string>();
@@ -1346,18 +1346,18 @@ function renderShell(): void {
 
   let body: string;
   if (!view.kbId) {
-    // 加载失败与「真空」分开文案：失败时引导检查后重新进入本页重试（Phase 2 修复）。
-    const emptyTitle = view.kbsLoadFailed ? '知识库加载失败' : view.loading ? '知识库加载中…' : '暂无知识库';
-    const emptyDesc = view.kbsLoadFailed
-      ? '请检查后端服务连接后，重新进入本页重试。'
-      : view.loading
-        ? '正在读取知识库列表。'
-        : '请重新进入本页重试。';
+    const emptyTitle = view.loading ? '知识库加载中…' : view.kbsLoadFailed ? '知识库加载失败' : '暂无知识库';
+    const emptyDesc = view.loading
+      ? '正在读取知识库列表。'
+      : view.kbsLoadFailed
+        ? '请检查本地服务连接，然后重新加载。'
+        : '可以新建一个知识库，开始整理文档、对话和网页。';
     body = `
       <div class="v2-empty">
-        <div class="v2-empty__icon">∅</div>
+        <div class="v2-empty__icon" aria-hidden="true">${uiIcon(view.kbsLoadFailed ? 'process-error' : 'icon-folder')}</div>
         <div class="v2-empty__title">${emptyTitle}</div>
         <div class="v2-empty__desc">${emptyDesc}</div>
+        ${view.kbsLoadFailed ? `<button type="button" class="v2-empty__action" data-wiki-retry${view.loading ? ' disabled' : ''}>${view.loading ? '正在重新加载…' : '重新加载'}</button>` : ''}
       </div>`;
   } else {
     // 图谱视图：目录列表区域整体替换为图谱画布（挂载点由 mountWikiGraph 接管）。
@@ -1467,7 +1467,7 @@ function renderShell(): void {
       <header class="page-header page-header--hub">
         <div class="page-header__copy">
           <h1 class="page-header__title">Crew 笔记</h1>
-          <p class="page-header__desc">都什么年代了，还在古法记笔记？？</p>
+          <p class="page-header__desc">把文档、对话和网页整理成可搜索、可追问的笔记。</p>
         </div>
         <div class="page-header__actions">
           <select id="wiki-kb-select" class="wiki-kb-select" title="选择知识库" aria-label="选择知识库"${view.kbs.length === 0 ? ' disabled' : ''}>${kbOptions}</select>
@@ -1597,8 +1597,7 @@ async function loadKbs(): Promise<void> {
   try {
     let res = await backendApi.wikiKBs();
     if (seq !== loadSeq) return;
-    // 对齐 web WikiHub：没有任何知识库时自动初始化 default（后端幂等，只自动试一次，
-    // 失败落入失败空态，由用户重新进入本页触发重试）。
+    // 没有任何知识库时自动初始化 default；失败后由页内重试复位尝试状态。
     if ((res.kbs ?? []).length === 0 && !autoInitAttempted) {
       autoInitAttempted = true;
       try {
@@ -2265,6 +2264,10 @@ function bindEvents(): void {
     }
   });
   onClick('[data-wiki-tour]', () => startWikiTour());
+  onClick('[data-wiki-retry]', () => {
+    autoInitAttempted = false;
+    void reloadAll();
+  });
   onClick('[data-wiki-browser-toggle]', () => toggleWikiBrowser());
   onClick('[data-kb-create-cancel]', () => {
     kbCreateOpen = false;

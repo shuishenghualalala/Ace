@@ -39,7 +39,7 @@ describe('设置页 Embedding 配置', () => {
   it('展示当前语义检索配置并读取表单', async () => {
     await renderConfigModels();
 
-    expect(document.querySelector('.semantic-config')?.textContent).toContain('Wiki 语义检索');
+    expect(document.querySelector('.semantic-config')?.textContent).toContain('笔记语义搜索');
     expect(document.getElementById('cfg-wiki-semantic-key-env')).toBeNull();
     expect((document.getElementById('cfg-wiki-semantic-enabled') as HTMLInputElement).checked).toBe(true);
     expect(document.getElementById('cfg-wiki-semantic-body')?.hidden).toBe(false);

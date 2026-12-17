@@ -53,7 +53,7 @@ it('registers a market source from the skills page', async () => {
   control!.click();
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
 
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="市场源地址"]')!;
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="技能来源地址"]')!;
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   setter?.call(input, 'D:\\team-skills');
   input.dispatchEvent(new Event('input', { bubbles: true }));

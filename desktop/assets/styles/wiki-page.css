@@ -26,6 +26,58 @@
   padding-bottom: var(--mw-space-2);
 }
 
+.page-shell--wiki > .v2-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mw-space-3);
+  padding: var(--mw-space-8);
+  color: var(--mw-text-muted);
+  text-align: center;
+}
+
+.v2-empty__icon {
+  color: var(--mw-text-secondary);
+}
+
+.v2-empty__icon .mw-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.v2-empty__title {
+  color: var(--mw-text-primary);
+  font-size: var(--mw-type-section-size);
+  font-weight: 600;
+}
+
+.v2-empty__desc {
+  max-width: 360px;
+  font-size: var(--mw-type-caption-size);
+  line-height: 1.6;
+}
+
+.v2-empty__action {
+  min-height: 32px;
+  padding: 0 var(--mw-space-4);
+  border: 1px solid var(--mw-border-default);
+  border-radius: var(--mw-radius-2);
+  background: var(--mw-bg-surface);
+  color: var(--mw-text-primary);
+  cursor: pointer;
+}
+
+.v2-empty__action:hover:not(:disabled) {
+  background: var(--mw-bg-subtle);
+}
+
+.v2-empty__action:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .wiki-kb-select {
   width: clamp(128px, 12vw, 168px);
   min-width: 128px;

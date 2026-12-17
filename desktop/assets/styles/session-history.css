@@ -436,6 +436,7 @@
 
 .mw-session-history__menu {
   position: absolute;
+  z-index: 1;
   top: 50%;
   right: 3px;
   width: 28px;

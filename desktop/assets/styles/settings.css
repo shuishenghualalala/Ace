@@ -71,6 +71,18 @@
   letter-spacing: -0.01em;
 }
 
+.set-v2-nav__group {
+  margin-top: var(--mw-space-3);
+  padding: 0 var(--mw-space-3) var(--mw-space-1);
+  color: var(--mw-text-muted);
+  font-size: var(--mw-type-caption-size);
+  font-weight: 600;
+}
+
+.set-v2-nav__title + .set-v2-nav__group {
+  margin-top: var(--mw-space-2);
+}
+
 .set-v2-nav__item {
   display: flex;
   align-items: center;
@@ -285,6 +297,41 @@
 .channel-connect-btn--danger:hover {
   background: color-mix(in srgb, var(--mw-status-danger) 6%, transparent);
   border-color: color-mix(in srgb, var(--mw-status-danger) 35%, transparent);
+}
+
+#model-connect-overlay .channel-connect-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: var(--mw-space-5);
+}
+
+#model-connect-overlay .channel-connect-desc,
+#model-connect-overlay #cfg-model-error,
+#model-connect-overlay .model-connect-actions {
+  flex-shrink: 0;
+}
+
+#model-connect-overlay .channel-connect-form {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: var(--mw-space-2);
+  scrollbar-gutter: stable;
+}
+
+#model-connect-overlay .channel-connect-field {
+  flex-shrink: 0;
+}
+
+.channel-connect-field-error {
+  margin: 0;
+  color: var(--mw-status-danger);
+  font-size: var(--mw-type-caption-size);
+}
+
+.channel-connect-input[aria-invalid='true'] {
+  border-color: var(--mw-status-danger);
 }
 
 /* 模型编辑弹窗：底部操作区横排，删除/保存语义区分 */
@@ -1441,7 +1488,8 @@
     overflow-x: auto;
   }
 
-  .set-v2-nav__title {
+  .set-v2-nav__title,
+  .set-v2-nav__group {
     display: none;
   }
 

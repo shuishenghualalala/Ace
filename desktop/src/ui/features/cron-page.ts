@@ -456,7 +456,7 @@ function bindTemplateCards(): void {
 function friendlyCronError(message: string | null): string {
   if (!message) return '暂时无法读取定时任务。';
   if (message.includes('未提供接口') || message.includes('/api/cron')) {
-    return '当前后端版本还没有暴露定时任务接口，请重启 gateway 或确认已运行最新后端。';
+    return '当前本地服务暂不支持定时任务，请重启应用或更新到最新版本后重试。';
   }
   if (message.includes('Failed to fetch') || message.includes('NetworkError') || message.includes('未连接')) {
     return '当前未连接服务，连接恢复后会自动读取任务。';
@@ -612,11 +612,12 @@ function renderKpiIcon(kind: 'total' | 'enabled' | 'interval' | 'failed'): strin
 
 function renderKpi(): string {
   const s = view.stats;
-  const items: { label: string; value: number; hint: string; tone: string; icon: 'total' | 'enabled' | 'interval' | 'failed' }[] = [
-    { label: '总任务', value: s.total, hint: s.enabled ? `${s.enabled} 启用` : '尚未创建', tone: 'is-blue', icon: 'total' },
-    { label: '启用中', value: s.enabled, hint: s.disabled ? `${s.disabled} 停用` : '全部启用', tone: 'is-green', icon: 'enabled' },
-    { label: '周期任务', value: s.interval, hint: s.upcoming_60s ? `${s.upcoming_60s} 个 60s 内触发` : '—', tone: 'is-amber', icon: 'interval' },
-    { label: '24h 失败', value: s.failed_recent, hint: s.failed_recent ? '需关注' : '一切正常', tone: s.failed_recent ? 'is-rose' : 'is-slate', icon: 'failed' },
+  const unavailable = Boolean(view.error);
+  const items: { label: string; value: number | string; hint: string; tone: string; icon: 'total' | 'enabled' | 'interval' | 'failed' }[] = [
+    { label: '总任务', value: unavailable ? '—' : s.total, hint: unavailable ? '状态未知' : s.enabled ? `${s.enabled} 启用` : '尚未创建', tone: unavailable ? 'is-slate' : 'is-blue', icon: 'total' },
+    { label: '启用中', value: unavailable ? '—' : s.enabled, hint: unavailable ? '状态未知' : s.disabled ? `${s.disabled} 停用` : '全部启用', tone: unavailable ? 'is-slate' : 'is-green', icon: 'enabled' },
+    { label: '周期任务', value: unavailable ? '—' : s.interval, hint: unavailable ? '状态未知' : s.upcoming_60s ? `${s.upcoming_60s} 个 60s 内触发` : '—', tone: unavailable ? 'is-slate' : 'is-amber', icon: 'interval' },
+    { label: '24h 失败', value: unavailable ? '—' : s.failed_recent, hint: unavailable ? '状态未知' : s.failed_recent ? '需关注' : '一切正常', tone: unavailable || !s.failed_recent ? 'is-slate' : 'is-rose', icon: 'failed' },
   ];
   return `<div class="cron-kpi">
     ${items

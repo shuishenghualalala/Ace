@@ -77,7 +77,7 @@ let modalScrollMemory: number | null = null;
 let capabilityHubView: CapabilityHubView | null = null;
 let skillsLoading = false;
 let togglingEvolution = false;
-/** 自进化配置 */
+/** 自动优化技能配置 */
 let evolutionConfig = { auto_trigger: false, auto_full_cycle: false, visible: false };
 
 // ── 页面生命周期状态 ──
@@ -391,14 +391,15 @@ function syncEvolutionToggle(): void {
   input.checked = evolutionConfig.auto_trigger && evolutionConfig.auto_full_cycle;
   input.disabled = togglingEvolution;
   input.setAttribute('role', 'switch');
-  input.setAttribute('aria-label', '自进化');
+  input.setAttribute('aria-label', '自动优化技能');
   track.className = 'plugin-toggle__track';
   track.append(document.createElement('span'));
   track.firstElementChild?.classList.add('plugin-toggle__thumb');
   const toggle = document.createElement('span');
   toggle.className = `plugin-toggle${input.checked ? ' is-on' : ''}${togglingEvolution ? ' is-pending' : ''}`;
   toggle.append(input, track);
-  row.append(document.createTextNode('自进化'), toggle);
+  row.title = '实验性：根据对话轨迹生成优化建议，并可能修改本机用户技能。';
+  row.append(document.createTextNode('自动优化技能'), toggle);
   input.addEventListener('change', () => void toggleEvolution(input.checked));
   actions.prepend(row);
 }
@@ -439,7 +440,7 @@ async function openMarketSources(): Promise<void> {
   header.className = 'channel-connect-header';
   const title = document.createElement('h3');
   title.className = 'channel-connect-title';
-  title.textContent = '技能市场源';
+  title.textContent = '技能来源';
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'channel-connect-close';
@@ -463,15 +464,15 @@ async function openMarketSources(): Promise<void> {
   addField.className = 'channel-connect-field';
   const addLabel = document.createElement('label');
   addLabel.className = 'channel-connect-label';
-  addLabel.textContent = '市场源地址';
+  addLabel.textContent = '技能来源地址';
   const addInput = document.createElement('input');
   addInput.className = 'channel-connect-input';
   addInput.placeholder = '绝对目录或 HTTPS 清单 URL';
-  addInput.setAttribute('aria-label', '市场源地址');
+  addInput.setAttribute('aria-label', '技能来源地址');
   const addButton = document.createElement('button');
   addButton.type = 'submit';
   addButton.className = 'channel-connect-btn';
-  addButton.textContent = '添加市场源';
+  addButton.textContent = '添加技能来源';
   addField.append(addLabel, addInput, addButton);
   addForm.append(addField);
 
@@ -523,12 +524,12 @@ async function openMarketSources(): Promise<void> {
   };
 
   const refresh = async (): Promise<void> => {
-    list.replaceChildren(marketHint('正在加载市场源…'));
+    list.replaceChildren(marketHint('正在加载技能来源…'));
     try {
       const result = await backendApi.skillSources();
       list.replaceChildren();
       if (!result.sources.length) {
-        list.append(marketHint('尚未登记市场源'));
+        list.append(marketHint('尚未登记技能来源'));
         return;
       }
       for (const source of result.sources) {
@@ -565,7 +566,7 @@ async function openMarketSources(): Promise<void> {
         removeButton.addEventListener('click', () => {
           const targetText = marketSourceTarget(source);
           void showConfirmDialog({
-            title: `移除市场源 ${source.label}`,
+            title: `移除技能来源 ${source.label}`,
             message: '只取消登记，已安装技能不会被删除。',
             confirmText: '移除',
             cancelText: '取消',
@@ -576,7 +577,7 @@ async function openMarketSources(): Promise<void> {
               await backendApi.removeSkillSource(targetText);
               await refresh();
               await loadStore();
-              setStatus('市场源已移除');
+              setStatus('技能来源已移除');
             } catch (error) {
               setStatus(`移除失败：${(error as Error).message}`);
             } finally {
@@ -589,7 +590,7 @@ async function openMarketSources(): Promise<void> {
         list.append(row);
       }
     } catch (error) {
-      list.replaceChildren(marketHint(`无法加载市场源：${(error as Error).message}`));
+      list.replaceChildren(marketHint(`无法加载技能来源：${(error as Error).message}`));
     }
   };
 
@@ -598,13 +599,13 @@ async function openMarketSources(): Promise<void> {
     const value = addInput.value.trim();
     if (!value) return;
     addButton.disabled = true;
-    setStatus('正在登记市场源…');
+    setStatus('正在登记技能来源…');
     void backendApi.addSkillSource(value).then(
       async () => {
         addInput.value = '';
         await refresh();
         await loadStore();
-        setStatus('市场源已登记');
+        setStatus('技能来源已登记');
       },
       (error: Error) => setStatus(`登记失败：${error.message}`),
     ).finally(() => { addButton.disabled = false; });
@@ -637,7 +638,7 @@ function syncMarketSourceButton(): void {
   button.type = 'button';
   button.className = 'mw-button mw-button--secondary mw-button--default';
   button.dataset.marketSourceControl = '';
-  button.textContent = '市场源';
+  button.textContent = '技能来源';
   button.addEventListener('click', () => void openMarketSources());
   actions.append(button);
 }
@@ -688,11 +689,11 @@ async function toggleEvolution(value: boolean): Promise<void> {
       auto_trigger: value,
       auto_full_cycle: value,
     });
-    if (!result.ok || !result.evolution) throw new Error('自进化设置更新失败');
+    if (!result.ok || !result.evolution) throw new Error('自动优化技能设置更新失败');
     evolutionConfig = result.evolution;
-    notify(`自进化${value ? '已开启' : '已关闭'}`);
+    notify(`自动优化技能${value ? '已开启' : '已关闭'}`);
   } catch (error) {
-    notify((error as Error).message || '自进化设置更新失败');
+    notify((error as Error).message || '自动优化技能设置更新失败');
   } finally {
     togglingEvolution = false;
     renderShell();

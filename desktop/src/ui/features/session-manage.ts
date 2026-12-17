@@ -16,6 +16,7 @@ import { chatOutbox } from './chat-outbox';
 import { interactiveOwnerKey } from './interactive-owner';
 import { sessionsForManageList } from './workspaces';
 import { refreshAllSessions, type OpenSessionFn } from './workspaces';
+import { scheduleSessionDeletion } from './session-deletion';
 
 let openSession: OpenSessionFn = async () => {};
 
@@ -318,63 +319,65 @@ async function deleteSelectedSessions(): Promise<void> {
 
   const confirmed = await showConfirmDialog({
     title: '批量删除历史对话',
-    message: `确定要删除选中的 ${ids.length} 个历史对话吗？该操作不可撤销。`,
+    message: `选中的 ${ids.length} 个历史对话将在 5 秒后删除，期间可撤销。`,
     confirmText: '批量删除',
     cancelText: '取消',
   });
   if (!confirmed || interactiveOwnerKey() !== owner) return;
 
-  const results = await Promise.allSettled(ids.map(async (id) => {
-    await chatOutbox.withdraw(id);
-    if (interactiveOwnerKey() !== owner) throw new Error('账号已变更');
-    return backendApi.deleteSession(id);
-  }));
-  if (interactiveOwnerKey() !== owner) return;
-  const ok: string[] = [];
-  const failed: Array<{ id: string; reason: string }> = [];
-  results.forEach((r, i) => {
-    if (r.status === 'fulfilled') {
-      ok.push(ids[i]);
+  scheduleSessionDeletion(`${ids.length} 个会话将在 5 秒后删除`, async () => {
+    const results = await Promise.allSettled(ids.map(async (id) => {
+      await chatOutbox.withdraw(id);
+      if (interactiveOwnerKey() !== owner) throw new Error('账号已变更');
+      return backendApi.deleteSession(id);
+    }));
+    if (interactiveOwnerKey() !== owner) return;
+    const ok: string[] = [];
+    const failed: Array<{ id: string; reason: string }> = [];
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') {
+        ok.push(ids[i]);
+      } else {
+        failed.push({ id: ids[i], reason: (r.reason as Error)?.message || '未知错误' });
+      }
+    });
+
+    ok.forEach((id) => {
+      removeSessionState(id);
+      state.socket?.unsubscribe([id]);
+      removeSubscribedSession(id);
+      if (state.activeSessionId === id) {
+        setActiveSessionId(null);
+      }
+    });
+
+    await refreshAllSessions();
+
+    const nextSelected: Record<string, boolean> = {};
+    const okSet = new Set(ok);
+    for (const [id, v] of Object.entries(state.selectedSessions)) {
+      if (!okSet.has(id)) nextSelected[id] = v;
+    }
+    setSelectedSessions(nextSelected);
+
+    renderManageList();
+    void openSession(
+      state.activeSessionId
+        || state.sessions.find((session) => !session.archived)?.id
+        || '',
+    );
+
+    if (failed.length === 0) {
+      notify(`已删除 ${ok.length} 个会话`);
     } else {
-      failed.push({ id: ids[i], reason: (r.reason as Error)?.message || '未知错误' });
+      const failList = failed.map((f) => f.id).join('\n');
+      notify(`删除完成：成功 ${ok.length}，失败 ${failed.length}（${failList}）`);
+    }
+
+    if (!(ok.length > 0 && ids.length === failed.length)) {
+      closeSessionManage();
     }
   });
-
-  ok.forEach((id) => {
-    removeSessionState(id);
-    state.socket?.unsubscribe([id]);
-    removeSubscribedSession(id);
-    if (state.activeSessionId === id) {
-      setActiveSessionId(null);
-    }
-  });
-
-  await refreshAllSessions();
-
-  const nextSelected: Record<string, boolean> = {};
-  const okSet = new Set(ok);
-  for (const [id, v] of Object.entries(state.selectedSessions)) {
-    if (!okSet.has(id)) nextSelected[id] = v;
-  }
-  setSelectedSessions(nextSelected);
-
-  renderManageList();
-  void openSession(
-    state.activeSessionId
-      || state.sessions.find((session) => !session.archived)?.id
-      || '',
-  );
-
-  if (failed.length === 0) {
-    notify(`已删除 ${ok.length} 个会话`);
-  } else {
-    const failList = failed.map((f) => f.id).join('\n');
-    notify(`删除完成：成功 ${ok.length}，失败 ${failed.length}（${failList}）`);
-  }
-
-  if (!(ok.length > 0 && ids.length === failed.length)) {
-    closeSessionManage();
-  }
 }
 
 export function bindSessionManageUi(): void {

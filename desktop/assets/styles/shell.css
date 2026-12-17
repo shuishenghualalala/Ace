@@ -600,7 +600,7 @@ body.mw-app-context-resizing {
   font-weight: var(--mw-type-label-weight);
 }
 
-@media (max-width: 1179px) {
+@media (max-width: 899px) {
   .mw-application-shell {
     grid-template-columns: var(--mw-app-rail-width-compact) minmax(0, 1fr);
   }

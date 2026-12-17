@@ -16,6 +16,7 @@ const streamChatCss = readFileSync(resolve(stylesDir, 'stream-chat.css'), 'utf8'
 const uiPreviewCss = readFileSync(resolve(stylesDir, 'ui-preview.css'), 'utf8');
 const securityCenterCss = readFileSync(resolve(stylesDir, 'security-center.css'), 'utf8');
 const shellCss = readFileSync(resolve(stylesDir, 'shell.css'), 'utf8');
+const sessionHistoryCss = readFileSync(resolve(stylesDir, 'session-history.css'), 'utf8');
 const tokensCss = readFileSync(resolve(stylesDir, 'tokens.css'), 'utf8');
 const welcomeCss = readFileSync(resolve(stylesDir, 'welcome-scenarios.css'), 'utf8');
 
@@ -172,6 +173,11 @@ describe('security center scroll contract', () => {
 });
 
 describe('Crew shell and Welcome identity', () => {
+  it('keeps the session action menu above row content', () => {
+    expect(ruleBody(sessionHistoryCss, '.mw-session-history__menu')).toContain('z-index: 1');
+  });
+
+
   it('keeps the responsive full-height rail with a compact icon-only mode', () => {
     const tokens = ruleBody(tokensCss, ':root');
     expect(tokens).toContain('--mw-app-rail-width: 96px');
@@ -188,6 +194,7 @@ describe('Crew shell and Welcome identity', () => {
       'grid-template-columns: var(--mw-app-rail-width-compact) var(--mw-app-context-width, 240px) 5px minmax(0, 1fr)',
     );
     expect(shellCss).toContain('.mw-sidebar-brand__label');
+    expect(shellCss).toContain('@media (max-width: 899px)');
   });
 
   it('anchors the mascot and larger tiger paws to the Welcome project strip', () => {

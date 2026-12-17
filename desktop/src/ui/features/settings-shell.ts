@@ -1,19 +1,19 @@
 import { createIcon, MONOCHROME_ICON_CLASS, type IconId } from '../components/icon';
 
-const SETTINGS_NAVIGATION: ReadonlyArray<{ id: string; label: string; icon: IconId }> = [
-  { id: 'account', label: '账户', icon: 'icon-agent' },
-  { id: 'general', label: '通用', icon: 'icon-settings' },
-  { id: 'security', label: '安全', icon: 'icon-security' },
-  { id: 'model', label: '模型', icon: 'process-thinking' },
-  { id: 'channel', label: '渠道', icon: 'process-web' },
-  { id: 'mcp', label: 'MCP', icon: 'process-terminal' },
-  { id: 'work', label: '办公助手', icon: 'icon-task' },
-  { id: 'system', label: '系统', icon: 'icon-folder' },
-  { id: 'sys-logs', label: '系统日志', icon: 'icon-file' },
-  { id: 'sys-usage', label: '使用统计', icon: 'process-clock' },
-  { id: 'library', label: '资源库', icon: 'icon-folder' },
-  { id: 'data', label: '数据管理', icon: 'icon-task' },
-  { id: 'about', label: '关于', icon: 'icon-file' },
+const SETTINGS_NAVIGATION: ReadonlyArray<{ id: string; label: string; icon: IconId; group: string }> = [
+  { id: 'account', label: '账户', icon: 'icon-agent', group: '账户与偏好' },
+  { id: 'general', label: '通用', icon: 'icon-settings', group: '账户与偏好' },
+  { id: 'model', label: '模型', icon: 'process-thinking', group: 'AI 与集成' },
+  { id: 'channel', label: '渠道', icon: 'process-web', group: 'AI 与集成' },
+  { id: 'mcp', label: 'MCP', icon: 'process-terminal', group: 'AI 与集成' },
+  { id: 'work', label: '办公助手', icon: 'icon-task', group: 'AI 与集成' },
+  { id: 'security', label: '安全', icon: 'icon-security', group: '安全与系统' },
+  { id: 'system', label: '系统', icon: 'icon-folder', group: '安全与系统' },
+  { id: 'sys-logs', label: '系统日志', icon: 'icon-file', group: '安全与系统' },
+  { id: 'sys-usage', label: '使用统计', icon: 'process-clock', group: '安全与系统' },
+  { id: 'library', label: '资源库', icon: 'icon-folder', group: '资源与数据' },
+  { id: 'data', label: '数据管理', icon: 'icon-task', group: '资源与数据' },
+  { id: 'about', label: '关于', icon: 'icon-file', group: '资源与数据' },
 ];
 
 export interface SettingsShell {
@@ -54,7 +54,15 @@ export function createSettingsShell(options: {
   navigationTitle.textContent = '设置';
   navigation.append(navigationTitle);
 
+  let renderedGroup = '';
   for (const item of SETTINGS_NAVIGATION.filter((candidate) => paneIds.has(candidate.id))) {
+    if (item.group !== renderedGroup) {
+      renderedGroup = item.group;
+      const group = document.createElement('div');
+      group.className = 'set-v2-nav__group';
+      group.textContent = renderedGroup;
+      navigation.append(group);
+    }
     const button = document.createElement('button');
     const label = document.createElement('span');
     button.type = 'button';

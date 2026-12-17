@@ -11,6 +11,7 @@ import { chatOutbox } from './chat-outbox';
 import { interactiveOwnerKey } from './interactive-owner';
 import type { RefreshSessionsFn } from './workspaces';
 import { renderChat } from './chat-controller';
+import { scheduleSessionDeletion } from './session-deletion';
 
 async function refreshLibraryPaneIfOpen(): Promise<void> {
   const { refreshSettingsLibraryIfVisible } = await import('./settings-library');
@@ -118,26 +119,26 @@ export async function deleteSession(sessionId: string, refresh: RefreshSessionsF
   const owner = interactiveOwnerKey();
   const ok = await showConfirmDialog({
     title: '删除会话',
-    message: '确认删除该会话？此操作不可撤销。',
+    message: '会话将在 5 秒后删除，期间可撤销。',
     confirmText: '删除',
     cancelText: '取消',
   });
   if (!ok || interactiveOwnerKey() !== owner) return;
-  try {
-    // Persist the cancellation before deleting a session whose first send
-    // may still be waiting for its Gateway receipt.
-    await chatOutbox.withdraw(sessionId);
-    if (interactiveOwnerKey() !== owner) return;
-    await backendApi.deleteSession(sessionId);
-    removeSessionState(sessionId);
-    if (state.activeSessionId === sessionId) {
-      setActiveSessionId(null);
-      renderChat();
+  scheduleSessionDeletion('会话将在 5 秒后删除', async () => {
+    try {
+      await chatOutbox.withdraw(sessionId);
+      if (interactiveOwnerKey() !== owner) return;
+      await backendApi.deleteSession(sessionId);
+      removeSessionState(sessionId);
+      if (state.activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        renderChat();
+      }
+      await refresh();
+      await refreshLibraryPaneIfOpen();
+      notify('已删除会话');
+    } catch (err) {
+      notify((err as Error)?.message || '删除失败');
     }
-    await refresh();
-    await refreshLibraryPaneIfOpen();
-    notify('已删除会话');
-  } catch (err) {
-    notify((err as Error)?.message || '删除失败');
-  }
+  });
 }

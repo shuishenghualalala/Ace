@@ -167,8 +167,8 @@ function createSemanticConfigView(): HTMLElement {
     <div class="semantic-config__row">
       <div class="semantic-config__summary-copy">
         <span class="semantic-config__summary-eyebrow">可选能力</span>
-        <strong class="semantic-config__summary-title">Wiki 语义检索</strong>
-        <span class="semantic-config__summary-desc">Embedding · 需要时再开启</span>
+        <strong class="semantic-config__summary-title">笔记语义搜索</strong>
+        <span class="semantic-config__summary-desc">按内容含义查找笔记 · 需要时再开启</span>
       </div>
       <div class="semantic-config__summary-meta">
         <span class="semantic-config__summary-status" id="cfg-wiki-semantic-summary-status">可选 · 未启用</span>
@@ -712,11 +712,30 @@ function fillContextWindowSelect(contextWindow?: number | null): void {
   select.value = String(cw);
 }
 
-function showModelFormError(message: string): void {
+function showModelFormError(message: string, fieldSelector?: string): void {
   const error = document.getElementById('cfg-model-error');
   if (!error) return;
+  const form = document.getElementById('cfg-model-form');
+  form?.querySelectorAll('.channel-connect-field-error').forEach((element) => element.remove());
+  form?.querySelectorAll('[aria-invalid="true"]').forEach((element) => {
+    element.removeAttribute('aria-invalid');
+    element.removeAttribute('aria-describedby');
+  });
   error.textContent = message;
-  error.hidden = !message;
+  error.hidden = !message || Boolean(fieldSelector);
+  if (!message || !fieldSelector || !form) return;
+
+  const field = form.querySelector<HTMLElement>(fieldSelector);
+  if (!field) return;
+  const inlineError = document.createElement('p');
+  inlineError.id = `${field.id || 'cfg-model-field'}-error`;
+  inlineError.className = 'channel-connect-field-error';
+  inlineError.textContent = message;
+  field.setAttribute('aria-invalid', 'true');
+  field.setAttribute('aria-describedby', inlineError.id);
+  field.closest('.channel-connect-field')?.appendChild(inlineError);
+  field.focus({ preventScroll: true });
+  field.scrollIntoView({ block: 'center' });
 }
 
 function closeModelConfigModal(): void {
@@ -743,7 +762,7 @@ export function openModelConfigModal(model?: ModelOption): void {
   const title = document.getElementById('model-connect-title');
   const desc = document.getElementById('model-connect-desc');
   const deleteBtn = document.getElementById('cfg-model-delete');
-  if (title) title.textContent = model ? `编辑：${model.name || model.id}` : '新增模型';
+  if (title) title.textContent = model ? `编辑：${model.name || model.id}` : '添加模型';
   if (desc) {
     desc.textContent = model
       ? '编辑时 API Key 留空会保留已保存的密钥。'
@@ -772,11 +791,18 @@ async function saveModelForm(form: HTMLFormElement): Promise<void> {
 
   const payload = readModelForm();
   const id = payload.id;
-  if (!id) return showModelFormError('请填写模型 ID');
-  if (!payload.model) return showModelFormError('请填写接口模型名');
-  if (!payload.capabilities?.includes('text')) return showModelFormError('对话模型必须支持文本能力');
-  if (!payload.base_url) return showModelFormError('请填写 Base URL');
-  if (!payload.api_key && !draft.model?.has_key) return showModelFormError('请填写 API Key');
+  if (!id) return showModelFormError('请填写模型 ID', '#cfg-model-id');
+  if (!payload.model) {
+    const input = document.querySelector<HTMLInputElement>('#cfg-model-model');
+    return showModelFormError('请填写接口模型名', input?.hidden ? '#cfg-model-model-select' : '#cfg-model-model');
+  }
+  if (!payload.capabilities?.includes('text')) {
+    return showModelFormError('对话模型必须支持文本能力', 'input[name="cfg-model-capability"][value="text"]');
+  }
+  if (!payload.base_url) return showModelFormError('请填写 Base URL', '#cfg-model-base-url');
+  if (!payload.api_key && !draft.model?.has_key) {
+    return showModelFormError('请填写 API Key', '#cfg-model-api-key');
+  }
 
   showModelFormError('');
   draft.saving = true;

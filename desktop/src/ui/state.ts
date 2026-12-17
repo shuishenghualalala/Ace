@@ -424,11 +424,17 @@ export const $$ = <T extends Element = HTMLElement>(selector: string): T[] =>
 // 以保持所有 `import { escapeHtml } from './state'` 调用点不破。
 export { escapeHtml } from '../shared/html';
 
+interface NotifyOptions {
+  actionLabel?: string;
+  onAction?: () => void;
+  duration?: number;
+}
+
 /** notify 节流：在 16ms 窗口内的多次 notify 合并为 1 次 UI 重绘。 */
-let pendingToasts: string[] = [];
+let pendingToasts: Array<{ message: string; options: NotifyOptions | undefined }> = [];
 let notifyScheduled = false;
-export function notify(message: string): void {
-  pendingToasts.push(message);
+export function notify(message: string, options?: NotifyOptions): void {
+  pendingToasts.push({ message, options });
   if (notifyScheduled) return;
   notifyScheduled = true;
   // queueMicrotask + requestAnimationFrame 不可靠（Node tests 环境无 RAF），
@@ -438,12 +444,25 @@ export function notify(message: string): void {
     pendingToasts = [];
     notifyScheduled = false;
     if (typeof document === 'undefined') return;
-    for (const msg of toasts) {
+    for (const { message, options } of toasts) {
       const toast = document.createElement('div');
       toast.className = 'ui-toast';
-      toast.textContent = msg;
+      const text = document.createElement('span');
+      text.textContent = message;
+      toast.appendChild(text);
+      if (options?.actionLabel && options.onAction) {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'ui-toast__action';
+        action.textContent = options.actionLabel;
+        action.addEventListener('click', () => {
+          options.onAction?.();
+          toast.remove();
+        });
+        toast.appendChild(action);
+      }
       document.body.appendChild(toast);
-      window.setTimeout(() => toast.remove(), 1800);
+      window.setTimeout(() => toast.remove(), options?.duration ?? 1800);
     }
   }, 16);
 }

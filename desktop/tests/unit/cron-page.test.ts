@@ -253,6 +253,20 @@ describe('Cron 页面生命周期', () => {
     expect(api.cronJobs).toHaveBeenCalled();
   });
 
+  it('加载失败时统计显示状态未知而非零或一切正常', async () => {
+    api.cronJobs.mockRejectedValueOnce(new Error('/api/cron 未提供接口'));
+    const contribution = createCronPageContribution();
+    contribution.activate({ signal: new AbortController().signal });
+
+    await vi.waitFor(() => expect(document.querySelector('#cron-page-root')?.textContent).toContain('定时任务暂不可用'));
+    const kpi = document.querySelector('.cron-kpi');
+    expect(kpi?.textContent).not.toContain('一切正常');
+    expect(kpi?.textContent?.match(/状态未知/g)).toHaveLength(4);
+    expect(kpi?.textContent).not.toContain('24h 失败0');
+    expect(document.querySelector('#cron-page-root')?.textContent).toContain('本地服务');
+    await contribution.deactivate();
+  });
+
   it('deactivate 停止轮询并释放页面 DOM', async () => {
     const contribution = createCronPageContribution();
     contribution.activate({ signal: new AbortController().signal });

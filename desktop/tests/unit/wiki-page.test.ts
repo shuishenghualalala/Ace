@@ -1090,6 +1090,20 @@ describe('错误处理', () => {
     );
   });
 
+  it('加载失败可在页内重试并恢复内容', async () => {
+    api.wikiKBs.mockRejectedValueOnce(new Error('网络异常'));
+    await refreshWikiData();
+
+    const retry = document.querySelector<HTMLButtonElement>('[data-wiki-retry]');
+    expect(retry?.textContent).toBe('重新加载');
+    expect(document.querySelector('.v2-empty__icon')?.textContent).not.toContain('∅');
+    retry?.click();
+
+    await vi.waitFor(() => expect(api.wikiKBs).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(document.querySelector('#wiki-page-root')?.textContent).toContain('知识库还没有内容'));
+    expect(document.querySelector('[data-wiki-retry]')).toBeNull();
+  });
+
   it('首次加载失败不置 loaded，再次切入 tab 自动重试；成功后不再重复请求', async () => {
     api.wikiKBs.mockRejectedValueOnce(new Error('网络异常'));
     await refreshWikiData();
