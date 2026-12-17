@@ -25,7 +25,13 @@ from typing import Any, AsyncIterator, Iterator
 from crew.browser.driver import BrowserDriver, BrowserDriverError, BrowserOperationCancelled
 from crew.browser.electron_driver import ElectronBrowserDriver
 from crew.browser.security import BrowserNetworkPolicy, LoopbackPolicyProxy, path_is_within
-from crew.browser.tab_reading import PAGE_TEXT_LIMIT, PAGE_TEXT_SCRIPT, parse_page_text_result
+from crew.browser.tab_reading import (
+    PAGE_HTML_SCRIPT,
+    PAGE_TEXT_LIMIT,
+    PAGE_TEXT_SCRIPT,
+    parse_page_html_result,
+    parse_page_text_result,
+)
 from crew.browser.types import BATCH_STEP_TOOLS, BrowserConfig, BrowserPageState, BrowserRef
 from crew.core.observability import span
 from crew.core.types import MediaPart, ToolOutput, ToolPermissionDecision
@@ -6011,6 +6017,14 @@ class BrowserManager:
         不为一次只读访问创建 owner / 启动 policy proxy。
         """
         limit = max(1, min(int(max_chars), PAGE_TEXT_LIMIT))
+        result = await self._read_tab(owner_id, session_id, tab_id, PAGE_TEXT_SCRIPT)
+        return parse_page_text_result(result, limit)
+
+    async def read_tab_snapshot(self, owner_id: str, session_id: str, tab_id: str) -> dict[str, str]:
+        result = await self._read_tab(owner_id, session_id, tab_id, PAGE_HTML_SCRIPT)
+        return parse_page_html_result(result)
+
+    async def _read_tab(self, owner_id: str, session_id: str, tab_id: str, script: str) -> dict:
         owner = self._owners.get(str(owner_id or ""))
         if owner is None:
             raise BrowserDriverError("当前账号没有浏览器会话")
@@ -6025,17 +6039,16 @@ class BrowserManager:
             raise BrowserDriverError("人工接管或暂停期间不可读取标签页内容；请先交还 AI")
         if not tab.target_id:
             raise BrowserDriverError("标签页尚未就绪，缺少不可伪造的 targetId")
-        result = await self.driver.execute_targeted(
+        return await self.driver.execute_targeted(
             owner.runtime_key,
             owner.profile_dir,
             "eval",
-            [PAGE_TEXT_SCRIPT],
+            [script],
             target_id=tab.target_id,
             timeout=float(self.config.command_timeout_seconds),
             proxy_url=owner.proxy.url if owner.proxy else "",
             mutating=False,
         )
-        return parse_page_text_result(result, limit)
 
     def _page_state(self, owner: _Owner, session: _Session) -> BrowserPageState:
         tab = session.tabs.get(session.active_label) or _Tab("", "")

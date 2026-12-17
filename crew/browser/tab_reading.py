@@ -31,6 +31,20 @@ PAGE_TEXT_SCRIPT = """() => {
 # 页面内截断与 PAGE_TEXT_SCRIPT 保持一致；调用方可要得更少，不能更多。
 PAGE_TEXT_LIMIT = 8000
 
+# Wiki 收藏单独传结构化正文。超限时拒绝保存，避免把半截 HTML 当成全文。
+PAGE_HTML_LIMIT = 262_144
+PAGE_HTML_SCRIPT = r"""() => {
+  const snapshot = document.implementation.createHTMLDocument('');
+  const body = document.body && snapshot.importNode(document.body, true);
+  body?.querySelectorAll('script, style, template, noscript, [hidden], [aria-hidden="true"]')
+    .forEach((node) => node.remove());
+  const html = body?.outerHTML || '';
+  return {
+    title: document.title || '', url: location.href, base_url: document.baseURI,
+    html: html.length <= 262144 ? html : '', oversized: html.length > 262144,
+  };
+}"""
+
 # Desktop Composer emits this explicit token; arbitrary URLs are not treated as
 # permission to read a tab.
 BROWSER_TAB_REFERENCE_RE = re.compile(
@@ -39,8 +53,7 @@ BROWSER_TAB_REFERENCE_RE = re.compile(
 BROWSER_TAB_CONTEXT_LIMIT = 4000
 
 
-def parse_page_text_result(result: dict, limit: int) -> dict[str, str]:
-    """把 Host 只读 eval 的返回解析为 {title, url, text}；无效结果抛 BrowserDriverError。"""
+def _eval_value(result: dict) -> dict:
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(data, dict):
         raise BrowserDriverError("浏览器返回了无效的读取结果")
@@ -54,10 +67,30 @@ def parse_page_text_result(result: dict, limit: int) -> dict[str, str]:
             value = None
     if not isinstance(value, dict):
         raise BrowserDriverError("浏览器返回了无效的页面内容")
+    return value
+
+
+def parse_page_text_result(result: dict, limit: int) -> dict[str, str]:
+    value = _eval_value(result)
     return {
         "title": str(value.get("title") or "").strip(),
         "url": str(value.get("url") or "").strip(),
         "text": str(value.get("text") or "")[:limit],
+    }
+
+
+def parse_page_html_result(result: dict) -> dict[str, str]:
+    value = _eval_value(result)
+    html = str(value.get("html") or "")
+    if value.get("oversized") or len(html) > PAGE_HTML_LIMIT:
+        raise BrowserDriverError("页面内容超出收藏上限，请复制所需正文后再保存")
+    if not html.strip():
+        raise BrowserDriverError("当前标签页没有可收藏的页面内容")
+    return {
+        "title": str(value.get("title") or "").strip(),
+        "url": str(value.get("url") or "").strip(),
+        "base_url": str(value.get("base_url") or "").strip(),
+        "html": html,
     }
 
 

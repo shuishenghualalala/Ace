@@ -5,10 +5,13 @@ from __future__ import annotations
 import re
 import shutil
 import zipfile
+from collections.abc import Callable
 from contextlib import ExitStack
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urljoin, urlsplit
 
 from crew.state.logging import get_logger
 
@@ -607,12 +610,89 @@ def _parse_html(path: Path) -> str:
     return markdownify(html_content, heading_style="ATX", bullets="-").strip()
 
 
-def fetch_url_to_markdown(
+WEB_PARSER_VERSION = "web-markdown/1"
+WEB_HTML_LIMIT = 262_144
+
+
+@dataclass(frozen=True)
+class WebDocument:
+    markdown: str
+    url: str
+    title: str = ""
+    content_type: str = "text/html"
+    anchors: tuple[tuple[str, str], ...] = ()
+
+
+def parse_web_html(html: str, url: str, *, base_url: str = "") -> WebDocument:
+    """Extract structured Markdown from a public response or a rendered snapshot."""
+    try:
+        from markdownify import BeautifulSoup, MarkdownConverter
+    except ImportError as exc:  # pragma: no cover
+        raise _on_import_error("markdownify", "HTML", action="转换") from exc
+
+    tree = BeautifulSoup(html, "html.parser")
+    title = tree.title.get_text(" ", strip=True) if tree.title else ""
+    base = tree.find("base", href=True)
+    link_base = urljoin(url, base_url or (base["href"] if base else ""))
+    if urlsplit(link_base).scheme not in {"http", "https"}:
+        link_base = url
+    login_form = tree.select_one('form input[type="password"]') is not None
+    for element in tree.select(
+        'script, style, noscript, template, nav, footer, form, dialog, '
+        '[hidden], [aria-hidden="true"], [role="navigation"], [role="contentinfo"]'
+    ):
+        element.decompose()
+
+    root = (
+        tree.select_one('main, [role="main"]')
+        or tree.find("article")
+        or tree.body
+        or tree
+    )
+    if root is tree.body:
+        for element in root.select(':scope > header, :scope > aside, :scope > [role="banner"]'):
+            element.decompose()
+    html_title = root.find("h1")
+    title = title or (html_title.get_text(" ", strip=True) if html_title else "")
+    login_title = re.match(r"^(?:sign[ -]?in\b|log[ -]?in\b|登录|登入)", title, re.IGNORECASE)
+    if login_form and (login_title or len(root.get_text(" ", strip=True)) < 200):
+        raise DocumentParseQualityError("网页仅返回登录表单，请在浏览器打开正文后收藏")
+    visible_text = root.get_text(" ", strip=True).casefold().replace(",", "").rstrip(".… ")
+    if visible_text in {"loading", "loading please wait", "please enable javascript", "加载中", "请启用 javascript"}:
+        raise DocumentParseQualityError("网页正文尚未加载，请在浏览器打开正文后收藏")
+
+    for element in root.find_all(["a", "img"]):
+        attribute = "href" if element.name == "a" else "src"
+        value = str(element.get(attribute) or "").strip()
+        if not value:
+            continue
+        try:
+            resolved = urljoin(link_base, value)
+            scheme = urlsplit(resolved).scheme
+        except ValueError:
+            scheme = ""
+        if scheme in {"http", "https"} or (attribute == "href" and scheme == "mailto"):
+            element[attribute] = resolved
+        else:
+            element.attrs.pop(attribute, None)
+
+    anchors = tuple(
+        (heading.get_text(" ", strip=True), str(heading["id"]))
+        for heading in root.select("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]")
+        if heading.get("id")
+    )
+    markdown = MarkdownConverter(heading_style="ATX", bullets="-").convert_soup(root).strip()
+    return WebDocument(validate_parsed_text(markdown, "网页正文"), url, title, anchors=anchors)
+
+
+def fetch_web_document(
     url: str,
     timeout: float = 15.0,
     allowed_targets: set[tuple[str, int, str]] | None = None,
-) -> tuple[str, str]:
-    """抓取 URL 并将 HTML 转为 Markdown。返回 (markdown_text, final_url)。"""
+    *,
+    url_allowed: Callable[[str], bool] | None = None,
+) -> WebDocument:
+    """Fetch a public page or a supported document through the outbound HTTP guard."""
     from crew.security.outbound import fetch_public_http
 
     final_url, raw, content_type, charset = fetch_public_http(
@@ -621,18 +701,32 @@ def fetch_url_to_markdown(
         max_bytes=10_000_000,
         headers={"User-Agent": "Ace/1.0"},
         allowed_targets=allowed_targets,
+        url_allowed=url_allowed,
     )
 
-    if "html" in content_type:
+    media_type = content_type.partition(";")[0].strip().lower()
+    if media_type in {"text/html", "application/xhtml+xml"}:
         try:
-            from markdownify import markdownify
-        except ImportError as exc:  # pragma: no cover
-            raise _on_import_error("markdownify", "HTML", action="转换") from exc
-        html_str = raw.decode(charset, errors="replace")
-        return markdownify(html_str, heading_style="ATX", bullets="-").strip(), final_url
+            html = raw.decode(charset)
+        except (LookupError, UnicodeDecodeError):
+            html = _decode_text_bytes(raw)
+        return parse_web_html(html, final_url)
 
-    # 非 HTML 内容当纯文本
-    return raw.decode(charset, errors="replace"), final_url
+    filename = unquote(urlsplit(final_url).path.rsplit("/", 1)[-1]) or "document"
+    if media_type == "application/pdf" and not filename.lower().endswith(".pdf"):
+        filename += ".pdf"
+    extension = _document_extension(filename, raw)
+    if extension in {".doc", ".xls", ".ppt"}:
+        raise DocumentParseQualityError("旧版 Office 链接请先另存为现代格式后上传")
+    if media_type.startswith("text/") and not _looks_binary(raw) and not _detect_content_extension(raw):
+        try:
+            text = raw.decode(charset)
+        except (UnicodeDecodeError, LookupError):
+            text = _decode_text_bytes(raw)
+    else:
+        text = parse_document_from_bytes(raw, filename)
+    mime = media_type if media_type not in {"", "application/octet-stream"} else guess_mime_type(filename, raw)
+    return WebDocument(validate_parsed_text(text, filename), final_url, content_type=mime)
 
 
 def _parse_legacy_office(path: Path, target_extension: str) -> str:

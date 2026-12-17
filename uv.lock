@@ -757,6 +757,7 @@ wiki = [
     { name = "charset-normalizer" },
     { name = "markdownify" },
     { name = "openpyxl" },
+    { name = "protego" },
     { name = "pymupdf" },
     { name = "python-docx" },
     { name = "python-pptx" },
@@ -769,6 +770,7 @@ requires-dist = [
     { name = "crew", editable = "." },
     { name = "markdownify", marker = "extra == 'wiki'", specifier = ">=0.13.1" },
     { name = "openpyxl", marker = "extra == 'wiki'", specifier = ">=3.1.0" },
+    { name = "protego", marker = "extra == 'wiki'", specifier = ">=0.4.0" },
     { name = "pymupdf", marker = "extra == 'wiki'", specifier = ">=1.28.0" },
     { name = "python-docx", marker = "extra == 'wiki'", specifier = ">=1.2.0" },
     { name = "python-pptx", marker = "extra == 'wiki'", specifier = ">=1.0.0" },
@@ -2681,6 +2683,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/ef/8bae0a316d406644450522f2f3d44a4e19632f5f3bb60d1d0e6c53842616/propcache-0.5.4-cp315-cp315t-win_amd64.whl", hash = "sha256:02c0a34f16889cf800f10f0247a564d8ce6eeab6ffcd7c87198f769067eb8432", size = 48574, upload-time = "2026-09-16T00:17:10.077Z" },
     { url = "https://files.pythonhosted.org/packages/57/be/bcc053f66a97355683884b448198e79580fae8e8fa4d96b9bb01614e9913/propcache-0.5.4-cp315-cp315t-win_arm64.whl", hash = "sha256:dc4242ca653c9b30ab51c5f8193323e7bc0928f897ee9103201e59a43abcb72e", size = 45625, upload-time = "2026-09-16T00:17:11.377Z" },
     { url = "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl", hash = "sha256:62c60aec739ed00124573cce1178138fd690c7676352d67a37328c1cf51d7468", size = 16338, upload-time = "2026-09-16T00:17:13.106Z" },
+]
+
+[[package]]
+name = "protego"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7a/d9/5026b9e75db1172f02441a84eaf42efb199b4cea14dda7651a620d1acd40/protego-0.7.0.tar.gz", hash = "sha256:2c032d9736a1f4f0c4318f3558353ae34da5cd038f1a5e064ded7548df315e5a", size = 3144321, upload-time = "2026-09-21T10:54:00.107Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c0/20/e4382a85e4cf4746d11746481f83360b990165725dd36ba73d55e029e6a9/protego-0.7.0-py3-none-any.whl", hash = "sha256:944638aaee608f6c83fcad442695f3f9381a60be8d5007248f46b00f201fa5fc", size = 13714, upload-time = "2026-09-21T10:53:58.812Z" },
 ]
 
 [[package]]

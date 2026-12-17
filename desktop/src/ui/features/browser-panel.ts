@@ -669,7 +669,9 @@ async function saveTabToWiki(tabId: string): Promise<void> {
       return;
     }
     const title = read.title.trim() || read.url.trim() || '未命名页面';
-    await backendApi.wikiCaptureText({ title, content: read.text, source_url: read.url });
+    await backendApi.wikiCaptureText({
+      title, content: read.html, format: 'html', source_url: read.url, base_url: read.base_url,
+    });
     notify(`已存入知识库：${title}`);
   } catch (error) {
     notify(`存入知识库失败：${(error as Error).message}`);

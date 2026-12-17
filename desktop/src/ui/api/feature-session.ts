@@ -1537,11 +1537,11 @@ export const sessionApi = {
     }>(`/api/session/${encodeURIComponent(sessionId)}/context`),
   browserState: (sessionId: string) =>
     getJSON<{ ok: boolean; state: BrowserPageState }>(`/api/browser/${encodeURIComponent(sessionId)}/state`),
-  /** 读取指定标签页的正文（@ 提及标签页、存入 Wiki 共用）。ok:false 时带 error。 */
+  /** 读取指定标签页的页面快照供 Wiki 收藏。 */
   browserReadTab: (sessionId: string, tabId: string) =>
-    getJSON<{ ok: boolean; title: string; url: string; text: string; error?: string }>(
+    getJSON<{ ok: boolean; title: string; url: string; base_url: string; html: string; error?: string }>(
       `/api/browser/${encodeURIComponent(sessionId)}/read-tab`,
-      { method: 'POST', ...jsonBody({ tab_id: tabId }) },
+      { method: 'POST', ...jsonBody({ tab_id: tabId, format: 'html' }) },
     ),
   browserControl: (sessionId: string, action: string, value = '') =>
     getJSON<{

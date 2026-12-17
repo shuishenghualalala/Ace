@@ -266,7 +266,14 @@ export const wikiApi = {
       { method: 'POST', ...jsonBody({ source_id: sourceId, session_id: sessionId ?? '' }) },
     ),
   /** 把一段正文直接存进 Wiki（如浏览器标签页）；kb_id 缺省时后端回落默认 KB。 */
-  wikiCaptureText: (payload: { title: string; content: string; source_url?: string; kb_id?: string }) =>
+  wikiCaptureText: (payload: {
+    title: string;
+    content: string;
+    format?: 'html';
+    source_url?: string;
+    base_url?: string;
+    kb_id?: string;
+  }) =>
     getJSON<{ ok: boolean; source_id: string; pages: WikiPage[] }>('/api/wiki/capture', {
       method: 'POST',
       ...jsonBody(payload),

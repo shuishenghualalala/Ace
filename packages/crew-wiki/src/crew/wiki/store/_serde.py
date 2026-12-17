@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import yaml
@@ -17,6 +20,18 @@ log = get_logger("wiki.store.serde")
 
 # 与 schemas._PAGE_TYPES 一致；本地冗余以避免跨模块引用私有名（同 _filesystem.py 的做法）。
 _LEGACY_PAGE_TYPES = ("entity", "topic", "source", "comparison", "synthesis")
+
+
+def write_json_atomically(path: Path, data: dict[str, Any]) -> None:
+    with NamedTemporaryFile(dir=path.parent, encoding="utf-8", mode="w", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+        try:
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+            tmp.close()
+            os.replace(tmp_path, path)
+        finally:
+            tmp.close()
+            tmp_path.unlink(missing_ok=True)
 
 
 def _normalize_legacy_frontmatter(data: dict[str, Any], file_path: str) -> None:
@@ -148,6 +163,8 @@ def serialize_raw(source: RawSource) -> str:
         "source_platform": source.source_platform,
         "adapter_name": source.adapter_name,
         "original_ref": source.original_ref,
+        "parser_version": source.parser_version,
+        "web_anchors": source.web_anchors,
         "extraction_state": source.extraction_state,
         "superseded_by": source.superseded_by,
         "last_refresh_at": source.last_refresh_at,

@@ -212,6 +212,7 @@ class KnowledgeService(Protocol):
         owner_account_id: str,
         kb_id: str = "default",
         source_url: str = "",
+        html_base_url: str | None = None,
     ) -> "CaptureTextResult": ...
 
     async def capture_attachment(
@@ -599,6 +600,7 @@ class LocalWikiProvider:
         owner_account_id: str,
         kb_id: str = "default",
         source_url: str = "",
+        html_base_url: str | None = None,
     ) -> "CaptureTextResult":
         from crew.wiki.capture import capture_text_source
 
@@ -612,6 +614,7 @@ class LocalWikiProvider:
             source_type="paste",
             source_platform="web",
             source_url=source_url,
+            html_base_url=html_base_url,
         )
 
     @_observed_wiki("wiki.capture_attachment")

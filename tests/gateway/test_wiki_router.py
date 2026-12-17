@@ -1677,19 +1677,23 @@ def test_wiki_delete_source_not_found(tmp_path, auth_headers):
     assert res.json()["ok"] is False
 
 
-def test_wiki_capture_text_persists_source_url_and_publishes_page(tmp_path, auth_headers):
+@pytest.mark.parametrize("content_format", ["text", "html"])
+def test_wiki_capture_text_persists_source_url_and_publishes_page(tmp_path, auth_headers, content_format):
     """POST /api/wiki/capture：source_url 落库为 article，返回发布出的 Source 页面。"""
     client, app = _client(tmp_path)
     client.post("/api/wiki/init", headers=auth_headers)
+    payload = {
+        "title": "示例标签页",
+        "content": "这是浏览器标签页的正文内容。",
+        "source_url": "https://example.com/article",
+    }
+    if content_format == "html":
+        payload.update(format="html", content="<main><h2 id='body'>标签页正文</h2></main>")
 
     res = client.post(
         "/api/wiki/capture",
         headers={**auth_headers, "Content-Type": "application/json"},
-        json={
-            "title": "示例标签页",
-            "content": "这是浏览器标签页的正文内容。",
-            "source_url": "https://example.com/article",
-        },
+        json=payload,
     )
 
     assert res.status_code == 200
@@ -1707,6 +1711,9 @@ def test_wiki_capture_text_persists_source_url_and_publishes_page(tmp_path, auth
     assert raw.source_kind == "article"
     assert raw.source_platform == "web"
     assert raw.parse_status == "parsed"
+    if content_format == "html":
+        assert raw.adapter_name == "browser-dom"
+        assert raw.web_anchors == {"body": "标签页正文"}
 
 
 def test_wiki_capture_text_duplicate_skips_page(tmp_path, auth_headers):

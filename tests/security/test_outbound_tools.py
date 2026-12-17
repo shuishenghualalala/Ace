@@ -369,3 +369,25 @@ def test_loopback_proxy_blocked_when_disallowed(monkeypatch: pytest.MonkeyPatch)
             max_bytes=100,
             allow_loopback_proxy=False,
         )
+
+
+def test_public_http_scope_rejects_a_redirect_on_the_same_host(monkeypatch):
+    sent = []
+    response = SimpleNamespace(status=302, headers={"Location": "/outside"}, close=lambda: None)
+    monkeypatch.setattr(outbound, "resolve_upstream_proxy", lambda *args, **kwargs: None)
+    monkeypatch.setattr(outbound.socket, "getaddrinfo", lambda host, port, **kwargs: [
+        (outbound.socket.AF_INET, outbound.socket.SOCK_STREAM, 6, "", ("93.184.216.34", port)),
+    ])
+    monkeypatch.setattr(outbound.socket, "create_connection", lambda *a, **kw: None)
+
+    def send(_connection, _target, parsed, *_args):
+        sent.append(parsed.path)
+        return response
+
+    monkeypatch.setattr(outbound, "_send_http_request", send)
+    with pytest.raises(ValueError, match="重定向超出本次采集范围"):
+        outbound.fetch_public_http(
+            "http://example.com/docs/index", timeout=5, max_bytes=100,
+            url_allowed=lambda url: url.startswith("http://example.com/docs/"),
+        )
+    assert sent == ["/docs/index"]

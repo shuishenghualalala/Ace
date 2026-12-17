@@ -102,6 +102,8 @@ class RawSource:
     source_platform: str = ""
     adapter_name: str = "builtin"
     original_ref: str | None = None
+    parser_version: str = ""
+    web_anchors: dict[str, str] = field(default_factory=dict)
     extraction_state: ExtractionState = "available"
     # 来源版本链与刷新状态。RawSource 不可变：刷新失败只记 last_refresh_*，
     # 旧版本状态保持 parsed/available；刷新出内容变化的新版本时，旧版本
@@ -140,6 +142,8 @@ class RawSource:
             "source_platform": self.source_platform,
             "adapter_name": self.adapter_name,
             "original_ref": self.original_ref,
+            "parser_version": self.parser_version,
+            "web_anchors": self.web_anchors,
             "extraction_state": self.extraction_state,
             "superseded_by": self.superseded_by,
             "last_refresh_at": self.last_refresh_at,
@@ -181,6 +185,8 @@ class RawSource:
             source_platform=str(data.get("source_platform", "")),
             adapter_name=str(data.get("adapter_name", "builtin") or "builtin"),
             original_ref=data.get("original_ref"),
+            parser_version=str(data.get("parser_version") or ""),
+            web_anchors={str(key): str(value) for key, value in (data.get("web_anchors") or {}).items()},
             extraction_state=_valid_extraction_state(data.get("extraction_state")),  # type: ignore[arg-type]
             superseded_by=data.get("superseded_by"),
             last_refresh_at=float(data.get("last_refresh_at", 0.0) or 0.0),

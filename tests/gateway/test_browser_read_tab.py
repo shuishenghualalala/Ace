@@ -61,7 +61,7 @@ async def _read_should_not_be_called(*_args):
 
 def _endpoint(enabled_tools: list[str], read=_read_should_not_be_called):
     crew = SimpleNamespace(
-        browser_manager=SimpleNamespace(read_tab_content=read),
+        browser_manager=SimpleNamespace(read_tab_content=read, read_tab_snapshot=read),
         config=SimpleNamespace(access_control=_AccessControl(enabled_tools)),
         registry=_registry(),
         session_store=_SessionStore(),
@@ -187,6 +187,22 @@ async def test_read_tab_content_truncates_text():
 
     short = await manager.read_tab_content("dev:dev", "session", "s0123-1", max_chars=100)
     assert len(short["text"]) == 100
+
+
+async def test_wiki_tab_snapshot_keeps_content_after_text_read_limit():
+    html = "<main><p>" + "长文" * 5000 + "</p><h2>末尾标记</h2></main>"
+    manager = make_browser_manager({"title": "T", "url": "https://example.com/p", "html": html})
+    result = await manager.read_tab_snapshot("dev:dev", "session", "s0123-1")
+    assert result["html"].endswith("<h2>末尾标记</h2></main>")
+    assert manager.driver.calls[0]["target_id"] == "target-s0123-1"
+
+
+async def test_wiki_tab_snapshot_returns_clear_oversize_error_from_route():
+    manager = make_browser_manager({"title": "T", "url": "https://example.com/p", "oversized": True})
+    endpoint, request = _endpoint(["browser_use"], manager.read_tab_snapshot)
+    response = await endpoint(request, "session", {"tab_id": "s0123-1", "format": "html"})
+    assert response.status_code == 409
+    assert "超出收藏上限" in _body(response)["error"]
 
 
 async def test_read_tab_content_falls_back_to_serialized():

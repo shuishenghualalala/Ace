@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from threading import Event
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -19,6 +22,7 @@ from crew.tools.registry import Registry
 from crew.wiki.compiler import WikiCompiler
 from crew.wiki.manager import WikiSessionManager
 from crew.wiki.query import WikiQuerier
+from crew.wiki.parser import WebDocument
 from crew.wiki.store import WikiStore
 from crew.wiki.store import FileSystemWikiStore
 from crew.wiki.config import WikiConfig
@@ -1274,13 +1278,13 @@ async def test_refresh_source_keeps_same_version_and_creates_drift_version_on_ch
     page.to_dict.return_value = {"id": "source-new", "page_type": "source"}
     compiler.publish_source_page.return_value = page
 
-    with patch("crew.wiki.tools.fetch_url_to_markdown", return_value=(old_content, original.source_url)):
+    with patch("crew.wiki.tools.fetch_web_document", return_value=WebDocument(old_content, original.source_url)):
         unchanged = await registry.get("wiki_refresh_source").run({"source_id": original.id})
     assert '"changed": false' in unchanged
     assert len(store.list_raws(owner_account_id="owner", kb_id="default")) == 1
 
     new_content = "这是已经变化的新版本网页正文，长度同样足够通过质量检查。"
-    with patch("crew.wiki.tools.fetch_url_to_markdown", return_value=(new_content, original.source_url)):
+    with patch("crew.wiki.tools.fetch_web_document", return_value=WebDocument(new_content, original.source_url)):
         changed = await registry.get("wiki_refresh_source").run({"source_id": original.id})
     assert '"changed": true' in changed
     raws = store.list_raws(owner_account_id="owner", kb_id="default")
@@ -1321,7 +1325,7 @@ async def test_refresh_failure_preserves_old_immutable_version(fs_wiki):
         kb_id="default",
     )
 
-    with patch("crew.wiki.tools.fetch_url_to_markdown", side_effect=RuntimeError("blocked")):
+    with patch("crew.wiki.tools.fetch_web_document", side_effect=RuntimeError("blocked")):
         result = await registry.get("wiki_refresh_source").run({"source_id": original.id})
 
     assert '"extracted": false' in result
@@ -1341,7 +1345,7 @@ async def test_fetch_url_failure_persists_retryable_source_state(fs_wiki):
     store = fs_wiki["store"]
     registry = fs_wiki["registry"]
 
-    with patch("crew.wiki.tools.fetch_url_to_markdown", side_effect=RuntimeError("blocked")):
+    with patch("crew.wiki.tools.fetch_web_document", side_effect=RuntimeError("blocked")):
         result = await registry.get("wiki_fetch_url").run(
             {"url": "https://example.com/private", "title": "受限页面"}
         )
@@ -1378,10 +1382,10 @@ async def test_fetch_url_authorizes_initial_and_redirect_targets(fs_wiki, monkey
         calls += 1
         if ("cdn.example.org", 443, "https") not in allowed:
             raise PublicRedirectApprovalRequired(redirected)
-        return "网页正文足够长，用于通过 Wiki 文本质量检查。", redirected
+        return WebDocument("网页正文足够长，用于通过 Wiki 文本质量检查。", redirected)
 
     monkeypatch.setattr(wiki_tools, "authorize_network_tool", authorize)
-    monkeypatch.setattr(wiki_tools, "fetch_url_to_markdown", fetch)
+    monkeypatch.setattr(wiki_tools, "fetch_web_document", fetch)
     result = await registry.get("wiki_fetch_url").run(
         {"url": "https://example.com/a", "title": "示例"}
     )
@@ -1389,6 +1393,153 @@ async def test_fetch_url_authorizes_initial_and_redirect_targets(fs_wiki, monkey
     assert '"extracted": true' in result
     assert authorized == ["https://example.com/a", redirected]
     assert calls == 2
+
+
+@pytest.fixture
+def web_registry(tmp_path):
+    from crew.core.mocks import FakeProvider
+
+    store = FileSystemWikiStore(base_dir=tmp_path / "home")
+    compiler = WikiCompiler(store, FakeProvider())
+    manager = MagicMock(spec=WikiSessionManager)
+    manager.get_kb_id.return_value = "default"
+    registry = Registry()
+    register_wiki_tools(registry, store, compiler, WikiQuerier(store), manager)
+    _set_context()
+    return registry, store, compiler, manager
+
+
+async def test_web_refresh_publishes_before_switch_and_recovers_historical_content(web_registry, monkeypatch):
+    from crew.wiki import tools as wiki_tools
+
+    registry, store, compiler, _ = web_registry
+    url = "https://example.com/docs?version=1"
+    original = "# Alpha\n\ninitialproof"
+    changed = "# Beta\n\nupdatedproof"
+    current_text = original
+
+    def fetch(input_url, *args):
+        return WebDocument(current_text, input_url, title="Release Guide")
+
+    monkeypatch.setattr(wiki_tools, "fetch_web_document", fetch)
+    capture = registry.get("wiki_fetch_url")
+    refresh = registry.get("wiki_refresh_source")
+    first = json.loads(await capture.run({"url": url}))
+    assert first["title"] == "Release Guide"
+    initial_id = first["source_id"]
+    duplicate = json.loads(await capture.run({"url": url + "#section"}))
+    assert duplicate["source_id"] == initial_id
+
+    current_text = changed
+    with patch.object(compiler, "publish_source_page", side_effect=RuntimeError("publication interrupted")):
+        failure = json.loads(await refresh.run({"source_id": initial_id}))
+    assert not failure["extracted"]
+    assert store.load_raw(initial_id, "owner").is_current
+    assert store.search("initialproof", owner_account_id="owner")
+
+    concurrent = await asyncio.gather(*[refresh.run({"source_id": initial_id}) for _ in range(2)])
+    results = [json.loads(result) for result in concurrent]
+    assert sum(result["changed"] for result in results) == 1
+    assert len({result["source_id"] for result in results}) == 1
+    assert store.search("updatedproof", owner_account_id="owner")
+    assert not store.search("initialproof", owner_account_id="owner")
+
+    old = store.load_raw(initial_id, "owner")
+    old.superseded_by = None  # Simulate restart immediately after publishing the successor.
+    store.save_raw(old, "owner")
+    assert not store.search("initialproof", owner_account_id="owner")
+    recovered = json.loads(await refresh.run({"source_id": initial_id}))
+    assert recovered["source_id"] == results[0]["source_id"]
+    assert len(store.list_raws("owner")) == 2
+
+    current_text = original
+    restored = json.loads(await refresh.run({"source_id": initial_id}))
+    assert restored["changed"] and restored["source_id"] != initial_id
+    assert store.search("initialproof", owner_account_id="owner")
+    assert len(store.list_raws("owner")) == 3
+
+
+async def test_web_site_import_filters_selection_and_resumes_after_restart(web_registry, monkeypatch):
+    from crew.security.outbound import PublicHttpError
+    from crew.wiki import tools as wiki_tools, web_site
+
+    registry, store, compiler, manager = web_registry
+    host = "https://example.com"
+    seed, a, b, c, d = (host + path for path in ["/docs/", "/docs/a", "/docs/b", "/docs/c", "/docs/d"])
+    denied = host + "/docs/archive/hidden"
+    public = {
+        host + "/robots.txt": "User-agent: *\nDisallow: /docs/*/hidden$\nAllow: /docs/\n",
+        host + "/sitemap.xml": f"<urlset><url><loc>{b}</loc></url><url><loc>{denied}</loc></url></urlset>",
+        seed: f'<title>Docs</title><a href="{a}">A</a><a href="{a}#other">A duplicate</a>'
+              f'<a href="{c}">C</a><a href="{d}">D</a><a href="https://elsewhere.example/x">off-site</a>'
+              '<a href="/docs-other/page">out of scope</a>',
+    }
+
+    def network(url, *, url_allowed, **kwargs):
+        assert url_allowed(url)
+        if url not in public:
+            raise PublicHttpError(404, b"")
+        return url, public[url].encode(), "text/html", "utf-8"
+
+    fetched = []
+    fail_b = True
+    fail_c = True
+    c_started = Event()
+    c_release = Event()
+
+    def fetch(url, *args, url_allowed):
+        assert url_allowed(url) and not url_allowed(denied)
+        fetched.append(url)
+        if url == b and fail_b:
+            raise RuntimeError("temporarily unavailable")
+        if url == c:
+            c_started.set()
+            assert c_release.wait(3)
+            if fail_c:
+                raise RuntimeError("failed while cancelling")
+        return WebDocument("# " + url.rsplit("/", 1)[-1] + "\n\nimported page", url)
+
+    monkeypatch.setattr(web_site, "fetch_public_http", network)
+    monkeypatch.setattr(wiki_tools, "fetch_web_document", fetch)
+    preview = json.loads(await registry.get("wiki_map_site").run({"url": seed}))
+    assert {item["url"] for item in preview["candidates"]} == {seed, a, b, c, d}
+    assert store.list_raws("owner") == []
+    batch_id = preview["batch_id"]
+    importer = registry.get("wiki_import_site")
+    rejected = json.loads(await importer.run({"batch_id": batch_id, "action": "start", "urls": [denied]}))
+    assert "error" in rejected and fetched == []
+    first = json.loads(await importer.run({"batch_id": batch_id, "action": "start", "urls": [a, b]}))
+    assert first["counts"] == {"published": 1, "duplicate": 0, "failed": 1, "pending": 0}
+
+    restored_registry = Registry()
+    register_wiki_tools(restored_registry, store, compiler, WikiQuerier(store), manager)
+    importer = restored_registry.get("wiki_import_site")
+    fail_b = False
+    retried = json.loads(await importer.run({"batch_id": batch_id, "action": "retry"}))
+    assert retried["counts"]["published"] == 2
+    replayed = json.loads(await importer.run({"batch_id": batch_id, "action": "start", "urls": [a, b]}))
+    assert replayed["counts"]["published"] == 2
+    assert fetched == [a, b, b, b]
+    assert {raw.source_url for raw in store.list_raws("owner")} == {a, b}
+
+    second = asyncio.create_task(importer.run({"batch_id": batch_id, "action": "start", "urls": [c, d]}))
+    try:
+        assert await asyncio.to_thread(c_started.wait, 3)
+        stopped = json.loads(await importer.run({"batch_id": batch_id, "action": "cancel"}))
+        assert stopped["cancelled"]
+    finally:
+        c_release.set()
+    partial = json.loads(await second)
+    assert partial["counts"]["pending"] == 1
+    assert partial["counts"]["failed"] == 1
+    assert partial["next_action"] == "cancelled"
+    fail_c = False
+    repaired = json.loads(await importer.run({"batch_id": batch_id, "action": "retry"}))
+    assert repaired["counts"]["pending"] == 1
+    assert repaired["counts"]["failed"] == 0
+    finished = json.loads(await importer.run({"batch_id": batch_id, "action": "resume"}))
+    assert finished["counts"]["published"] == 4
+    assert fetched == [a, b, b, b, c, c, c, d]
 
 
 async def test_rename_and_delete_pages_repair_all_inbound_reference_forms(fs_wiki):

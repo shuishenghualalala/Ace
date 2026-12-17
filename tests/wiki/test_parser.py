@@ -12,10 +12,50 @@ from crew.wiki.parser import (
     DocumentParseQualityError,
     MissingDependencyError,
     _markdown_table_from_rows,
+    fetch_web_document,
     guess_mime_type,
     parse_document_from_bytes,
     parse_document_to_markdown,
+    parse_web_html,
 )
+
+
+def test_web_html_preserves_mixed_language_document_structure():
+    html = """<title>使用手册</title><body><nav>menu-only</nav><main>
+        <h1 id="install">Install 安装</h1><p>正文 <a href="../settings">配置</a></p>
+        <pre><code>def run():\n    return 42</code></pre>
+        <table><tr><th>Option</th></tr><tr><td>超时</td></tr></table>
+        <p hidden>hidden-only</p></main><footer>footer-only</footer></body>"""
+    document = parse_web_html(html, "https://example.com/docs/v1/install")
+    assert document.title == "使用手册"
+    assert document.anchors == (("Install 安装", "install"),)
+    assert "# Install 安装" in document.markdown
+    assert "[配置](https://example.com/docs/settings)" in document.markdown
+    assert "def run():\n    return 42" in document.markdown
+    assert "| 超时 |" in document.markdown
+    assert "-only" not in document.markdown
+    assert parse_web_html(html.replace("menu-only", "different navigation"), document.url).markdown == document.markdown
+
+
+@pytest.mark.parametrize("body", [
+    "<nav>Menu</nav><div id='root'></div><footer>Footer</footer>",
+    "<main><p>Loading…</p></main>",
+    "<main><p>Sign in to continue</p><form><input type='password'></form></main>",
+])
+def test_web_html_rejects_shells_and_login_pages(body):
+    with pytest.raises(DocumentParseQualityError):
+        parse_web_html(body, "https://example.com/docs")
+
+
+def test_fetch_web_document_routes_pdf_to_document_parser(monkeypatch):
+    from crew.security import outbound
+
+    url = "https://example.com/download?id=4"
+    monkeypatch.setattr(outbound, "fetch_public_http", lambda *a, **kw: (url, b"%PDF-example", "application/pdf", "utf-8"))
+    monkeypatch.setattr("crew.wiki.parser._parse_pdf", lambda p: f"PDF {p.suffix}")
+    document = fetch_web_document(url)
+    assert document.markdown == "PDF .pdf"
+    assert document.content_type == "application/pdf"
 
 
 def test_parse_txt():

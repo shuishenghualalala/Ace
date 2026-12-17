@@ -937,6 +937,10 @@ def create_wiki_router(crew) -> APIRouter:
         title = str(payload.get("title") or "")
         content = str(payload.get("content") or "")
         source_url = str(payload.get("source_url") or "").strip()
+        content_format = payload.get("format", "text")
+        if content_format not in ("text", "html"):
+            return JSONResponse({"ok": False, "error": "不支持的捕获格式"}, status_code=400)
+        options = {"html_base_url": str(payload.get("base_url") or "")} if content_format == "html" else {}
 
         # 面板文本一律按 web 来源归类（material_kind=article），source_url 供溯源。
         try:
@@ -946,6 +950,7 @@ def create_wiki_router(crew) -> APIRouter:
                 owner_account_id=owner,
                 kb_id=kb_id,
                 source_url=source_url,
+                **options,
             )
         except CaptureValidationError as exc:
             body: dict[str, Any] = {"ok": False, "error": str(exc)}

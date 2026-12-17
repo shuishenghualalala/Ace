@@ -67,6 +67,36 @@ describe('browser panel control recovery', () => {
     expect(control).not.toHaveBeenCalled();
   });
 
+  it('saves the rendered tab snapshot through the knowledge base action', async () => {
+    const url = 'https://example.com/docs/guide';
+    const existing = pageState({
+      tab_id: 'tab-1',
+      tab_label: 'session-tab-1',
+      url,
+      running: true,
+      tabs: [{ id: 'tab-1', label: 'session-tab-1', url, title: 'Guide' }],
+    });
+    const html = '<main><h1>Guide</h1><pre><code>code()</code></pre></main>';
+    vi.spyOn(backendApi, 'browserState').mockResolvedValue({ ok: true, state: existing });
+    const read = vi.spyOn(backendApi, 'browserReadTab').mockResolvedValue({
+      ok: true, title: 'Guide', url, base_url: url, html,
+    });
+    const capture = vi.spyOn(backendApi, 'wikiCaptureText').mockResolvedValue({
+      ok: true, source_id: 'paste_guide', pages: [],
+    });
+    setActiveSessionId('session-wiki-capture');
+    await openUserBrowser();
+    document.body.innerHTML = renderBrowserPanel();
+    bindBrowserPanel();
+
+    document.querySelector<HTMLButtonElement>('[data-browser-save-wiki="tab-1"]')!.click();
+
+    expect(read).toHaveBeenCalledWith('session-wiki-capture', 'tab-1');
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledWith({
+      title: 'Guide', content: html, format: 'html', source_url: url, base_url: url,
+    }));
+  });
+
   it('passive auto-open with no tab subscribes without creating a human tab', async () => {
     vi.spyOn(backendApi, 'browserState').mockResolvedValue({ ok: true, state: pageState() });
     const control = vi.spyOn(backendApi, 'browserControl');

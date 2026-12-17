@@ -22,7 +22,7 @@ import os
 import socket
 import ssl
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -127,6 +127,7 @@ def fetch_public_http(
     allowed_targets: set[tuple[str, int, str]] | None = None,
     upstream_proxy: str | None = None,
     allow_loopback_proxy: bool | None = None,
+    url_allowed: Callable[[str], bool] | None = None,
 ) -> tuple[str, bytes, str, str]:
     """Fetch one public URL while pinning connections to validated DNS answers.
 
@@ -143,6 +144,7 @@ def fetch_public_http(
         allowed_targets=allowed_targets,
         upstream_proxy=upstream_proxy,
         allow_loopback_proxy=allow_loopback_proxy,
+        url_allowed=url_allowed,
     )
     return response.url, response.body, response.content_type, response.charset
 
@@ -427,6 +429,7 @@ def request_public_http(
     allowed_targets: set[tuple[str, int, str]] | None = None,
     upstream_proxy: str | None = None,
     allow_loopback_proxy: bool | None = None,
+    url_allowed: Callable[[str], bool] | None = None,
 ) -> PublicHttpResponse:
     """Send one public GET/POST request with DNS-pinned redirect handling."""
     if max_bytes <= 0:
@@ -457,6 +460,8 @@ def request_public_http(
         request_headers.setdefault("Content-Type", "application/json; charset=utf-8")
 
     for _redirect in range(6):
+        if url_allowed is not None and not url_allowed(current):
+            raise ValueError("URL 超出本次采集范围")
         target = validate_public_http_target(current)
         if allowed_targets is not None and target.authority not in allowed_targets:
             raise PublicRedirectApprovalRequired(current)
@@ -526,6 +531,8 @@ def request_public_http(
                 if not location:
                     raise ValueError("URL 重定向缺少 Location")
                 current = urljoin(current, location)
+                if url_allowed is not None and not url_allowed(current):
+                    raise ValueError("重定向超出本次采集范围")
                 redirect_target = validate_public_http_target(current)
                 if (
                     allowed_targets is not None

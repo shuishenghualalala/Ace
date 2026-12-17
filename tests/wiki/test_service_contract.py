@@ -546,6 +546,19 @@ def test_capture_text_publishes_page_and_deduplicates(make_service):
         service.capture_text(title="标题", content=" ", owner_account_id="owner-a")
 
 
+def test_capture_rendered_html_publishes_end_of_long_page(make_service):
+    service = make_service()
+    outcome = service.capture_text(
+        title="网页收藏", content="<main><p>" + "正文。" * 3000 + "</p><h2 id='end'>末尾证据</h2></main>",
+        source_url="https://example.com/doc", html_base_url="https://example.com/doc",
+        owner_account_id="owner-a",
+    )
+    assert outcome.page is not None and "## 末尾证据" in outcome.page.content
+    raw = service.read_source(outcome.raw.id, "owner-a")
+    assert raw.adapter_name == "browser-dom"
+    assert raw.web_anchors == {"end": "末尾证据"}
+
+
 def test_capture_attachment_registers_source(make_service):
     service = make_service()
     raw = asyncio.run(

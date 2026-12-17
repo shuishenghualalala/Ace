@@ -47,6 +47,7 @@ from crew.wiki.store._serde import (
     deserialize_page_brief,
     deserialize_raw,
     serialize_page,
+    write_json_atomically,
 )
 
 log = get_logger("wiki.store.fs")
@@ -656,10 +657,7 @@ class FileSystemWikiStore(WikiStore):
                         source.original_sha256 = compute_sha256(original_path.read_bytes())
                     except Exception as exc:  # noqa: BLE001
                         log.warning("计算 original_sha256 失败 %s: %s", original_path, exc)
-            meta_path.write_text(
-                json.dumps(source.to_dict(), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            write_json_atomically(meta_path, source.to_dict())
             return source
 
     def load_raw(
@@ -1816,7 +1814,17 @@ class FileSystemWikiStore(WikiStore):
         防止旧结论借旧版本 Source 页重新浮现。去重/漂移检查仍看全量历史。
         """
         raws = _raws if _raws is not None else self.list_raws(owner_account_id, kb_id)
-        return {raw.id for raw in raws if raw.superseded_by}
+        superseded = {raw.id for raw in raws if raw.superseded_by}
+        known = {raw.id for raw in raws}
+        for raw in raws:
+            if (
+                raw.source_type == "url" and raw.parse_status == "parsed" and not raw.is_duplicate
+                and raw.drift_from in known and raw.drift_from not in superseded
+                and self.get_source_page(raw.id, owner_account_id, kb_id) is not None
+            ):
+                # A restart can land between publishing the successor and recording the predecessor link.
+                superseded.add(raw.drift_from)
+        return superseded
 
     def orient(
         self,

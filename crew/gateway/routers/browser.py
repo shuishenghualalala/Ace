@@ -205,8 +205,14 @@ def create_browser_router(crew) -> APIRouter:
         tab_id = str(payload.get("tab_id") or "").strip()
         if not tab_id:
             return JSONResponse({"ok": False, "error": "缺少 tab_id"}, status_code=400)
+        read_format = payload.get("format", "text")
+        if read_format not in ("text", "html"):
+            return JSONResponse({"ok": False, "error": "不支持的标签页读取格式"}, status_code=400)
         try:
-            result = await mgr.read_tab_content(owner, session_id, tab_id)
+            if read_format == "html":
+                result = await mgr.read_tab_snapshot(owner, session_id, tab_id)
+            else:
+                result = await mgr.read_tab_content(owner, session_id, tab_id)
         except BrowserDriverError as exc:
             return JSONResponse({"ok": False, "error": _safe_error(exc)}, status_code=409)
         return JSONResponse({"ok": True, **result})

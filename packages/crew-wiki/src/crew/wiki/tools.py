@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from crew.core.errors import ToolError
 from crew.core.followup import send_followup_question, wait_for_answer
@@ -36,8 +41,10 @@ from .compiler import WikiCompiler
 from .config import WikiConfig
 from .manager import WikiSessionManager
 from .parser import (
+    WEB_PARSER_VERSION,
     MissingDependencyError,
-    fetch_url_to_markdown,
+    WebDocument,
+    fetch_web_document,
     guess_mime_type,
     parse_document_from_bytes,
     validate_parsed_text,
@@ -62,6 +69,7 @@ from .prompts import (
     WIKI_UPDATE_PAGE_PROMPT,
 )
 from .query import WikiQuerier
+from .schemas import RawSource
 from .sources import (
     adapter_status,
     all_adapter_statuses,
@@ -71,8 +79,21 @@ from .sources import (
 )
 from .store import WikiStore
 from .store._ids import filename_from_title
+from .store._serde import write_json_atomically
+from .web_site import SiteScope, USER_AGENT, discover_site, web_url_key
 
 log = get_logger("wiki.tools")
+
+
+def _source_url_keys(raw: RawSource) -> set[str]:
+    keys: set[str] = set()
+    for url in (raw.source_url, raw.original_ref):
+        if url:
+            try:
+                keys.add(web_url_key(url))
+            except ValueError:
+                continue  # Older source records may use a display reference here.
+    return keys
 
 # Wiki 工具按读写职责拆分为只读与管理工具集。
 #
@@ -113,6 +134,8 @@ WIKI_MANAGE_TOOLS = [
     "wiki_plan_ingest",
     "wiki_apply_ingest",
     "wiki_fetch_url",
+    "wiki_map_site",
+    "wiki_import_site",
     "wiki_refresh_source",
     "wiki_digest",
     "wiki_capture_attachment",
@@ -486,6 +509,42 @@ _WIKI_FETCH_URL_SCHEMA = {
     },
 }
 
+_WIKI_MAP_SITE_SCHEMA = {
+    "name": "wiki_map_site",
+    "description": (
+        "发现公开文档目录的候选页面。用 sitemap 和同源链接找 URL，不发布 Source。"
+        "将标题和 URL 展示给用户，等用户选择后再调用 wiki_import_site。"
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "公开文档目录入口"},
+            "path_prefix": {"type": "string", "description": "指定目录，如 /docs"},
+            **_KB_ID_PARAM,
+        },
+        "required": ["url"],
+    },
+}
+
+_WIKI_IMPORT_SITE_SCHEMA = {
+    "name": "wiki_import_site",
+    "description": (
+        "将用户从 wiki_map_site 候选中明确选择的公开 URL 逐页导入。"
+        "start 需提供用户选择的 URL。resume 继续待处理页，retry 仅处理失败页，"
+        "status 查看逐页结果，cancel 停止后续页面。保留已发布来源。"
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "batch_id": {"type": "string", "description": "wiki_map_site 返回的批次 ID"},
+            "action": {"type": "string", "enum": ["start", "resume", "retry", "status", "cancel"]},
+            "urls": {"type": "array", "items": {"type": "string"}, "description": "用户选择的候选 URL"},
+            **_KB_ID_PARAM,
+        },
+        "required": ["batch_id", "action"],
+    },
+}
+
 _WIKI_REFRESH_SOURCE_SCHEMA = {
     "name": "wiki_refresh_source",
     "description": WIKI_REFRESH_SOURCE_PROMPT,
@@ -786,6 +845,7 @@ def build_wiki_tools(
         kb_id: str,
         *,
         log_message: str,
+        deduplicate: bool = True,
     ) -> tuple[str, Any | None, Any | None]:
         """统一保存解析文本，并在发布 Source 页面前完成内容去重。"""
         parsed_path, page, duplicate = save_parsed_source(
@@ -796,6 +856,7 @@ def build_wiki_tools(
             _owner(),
             kb_id,
             log_message=log_message,
+            deduplicate=deduplicate,
         )
         if duplicate is not None:
             _mark_changed(kb_id, "source_duplicate", source_ids=[raw.id])
@@ -2125,8 +2186,14 @@ def build_wiki_tools(
             issues=result.issues,
         )
 
-    async def _authorized_web_fetch(url: str) -> tuple[str, str]:
+    async def _authorized_web_fetch(
+        url: str, url_allowed: Callable[[str], bool] | None = None,
+    ) -> WebDocument:
         """Authorize the initial authority and every cross-authority redirect."""
+        if url_allowed is not None:
+            # The batch authorizes its origin once. Every request still checks scope and robots.
+            authority = parse_public_http_target(url).authority
+            return await asyncio.to_thread(fetch_web_document, url, 15.0, {authority}, url_allowed=url_allowed)
         next_target = url
         allowed: set[tuple[str, int, str]] = set()
         for _attempt in range(6):
@@ -2139,7 +2206,7 @@ def build_wiki_tools(
             allowed.add(parse_public_http_target(next_target).authority)
             try:
                 return await asyncio.to_thread(
-                    fetch_url_to_markdown,
+                    fetch_web_document,
                     url,
                     15.0,
                     allowed,
@@ -2163,20 +2230,50 @@ def build_wiki_tools(
             )
         return await asyncio.to_thread(fetch_youtube_transcript, url)
 
+    web_capture_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
     async def _capture_url(
         url: str,
         title: str,
         kb_id: str,
         *,
-        refresh_from: Any | None = None,
+        refresh_from: RawSource | None = None,
+        url_allowed: Callable[[str], bool] | None = None,
     ) -> str:
-        import hashlib
-        import time
-        import uuid
+        async with web_capture_locks.setdefault((_owner(), kb_id), asyncio.Lock()):
+            seen: set[str] = set()
+            if refresh_from is not None:
+                refresh_from = store.load_raw(refresh_from.id, _owner(), kb_id)
+                if refresh_from is None:
+                    return tool_error("网页来源已被删除")
+                # A caller may have read the old version before another refresh acquired the lock.
+                while refresh_from.superseded_by:
+                    if refresh_from.id in seen:
+                        return tool_error("网页来源版本链异常，请重新选择当前版本")
+                    seen.add(refresh_from.id)
+                    refresh_from = store.load_raw(refresh_from.superseded_by, _owner(), kb_id)
+                    if refresh_from is None:
+                        return tool_error("找不到网页来源的当前版本")
+                if refresh_from.original_ref in _source_url_keys(refresh_from):
+                    url = refresh_from.original_ref
+                else:
+                    url = refresh_from.source_url or url
+            return await _capture_web_version(url, title, kb_id, refresh_from, url_allowed)
 
-        from .schemas import RawSource
+    async def _capture_web_version(
+        url: str, title: str, kb_id: str, refresh_from: RawSource | None,
+        url_allowed: Callable[[str], bool] | None,
+    ) -> str:
+        try:
+            url_key = web_url_key(url)
+            if url_allowed is not None and not url_allowed(url_key):
+                return tool_error("robots.txt 或导入目录范围不允许抓取此 URL")
+        except ValueError as exc:
+            return tool_error(str(exc))
 
         source_kind, platform = classify_url(url)
+        if url_allowed is not None and platform == "youtube":
+            return tool_error("文档站导入仅支持可通过公开 HTTP 获取的页面和文档")
         status = adapter_status(platform)
 
         def _failed_extraction(
@@ -2197,6 +2294,8 @@ def build_wiki_tools(
                     adapter=adapter_data,
                     message="刷新失败，旧版本仍可用；详情见 last_refresh_error。",
                 )
+            if url_allowed is not None:
+                return tool_result(extracted=False, adapter=adapter_data, message=detail)
             source_id = f"url_{uuid.uuid4().hex[:12]}"
             failed = RawSource(
                 id=source_id,
@@ -2234,17 +2333,17 @@ def build_wiki_tools(
                 status.to_dict(),
             )
 
-        markdown_text = ""
-        final_url = url
+        document = None
         video_id = ""
         last_error: Exception | None = None
         for _attempt in range(2):
             try:
                 if platform == "youtube":
                     markdown_text, video_id = await _authorized_youtube_fetch(url)
+                    document = WebDocument(markdown_text, url, content_type="text/markdown")
                 else:
-                    markdown_text, final_url = await _authorized_web_fetch(url)
-                markdown_text = validate_parsed_text(markdown_text, url)
+                    document = await _authorized_web_fetch(url, url_allowed)
+                validate_parsed_text(document.markdown, url)
                 last_error = None
                 break
             except Exception as exc:  # noqa: BLE001
@@ -2258,23 +2357,32 @@ def build_wiki_tools(
                     **status.to_dict(),
                     "state": "runtime_failed",
                     "detail": detail,
-                    "recovery_action": "已自动重试一次；请改用手动粘贴入口",
+                    "recovery_action": "请在浏览器打开正文后选择「存入知识库」，或手动粘贴正文",
                 },
             )
-        if not markdown_text.strip():
-            detail = "自动提取未获得有效正文"
-            return _failed_extraction(
-                "empty_result",
-                detail,
-                {
-                    **status.to_dict(),
-                    "state": "empty_result",
-                    "detail": detail,
-                },
-            )
-
+        assert document is not None
+        markdown_text = document.markdown
+        final_url = document.url
+        final_key = web_url_key(final_url)
+        if url_allowed is not None and not url_allowed(final_key):
+            return tool_error("最终 URL 超出本次导入范围")
+        if refresh_from is None:
+            raws = store.list_raws(_owner(), kb_id)
+            current_ids = {raw.id for raw in raws if raw.is_current}
+            related = [
+                raw for raw in raws
+                if raw.source_type == "url" and raw.source_url and raw.is_current
+                and raw.parse_status == "parsed" and not raw.is_duplicate
+                and {url_key, final_key}.intersection(_source_url_keys(raw))
+                and raw.drift_from not in current_ids
+                and store.get_source_page(raw.id, _owner(), kb_id) is not None
+            ]
+            refresh_from = max(related, key=lambda raw: raw.created_at, default=None)
         content_hash = hashlib.sha256(markdown_text.encode("utf-8")).hexdigest()
-        if refresh_from is not None and refresh_from.content_sha256 == content_hash:
+        if (
+            refresh_from is not None and refresh_from.parse_status == "parsed"
+            and refresh_from.content_sha256 == content_hash
+        ):
             # 内容未变化：保留当前不可变版本，仅刷新时间戳并清空历史刷新错误。
             refresh_from.extraction_state = "available"
             refresh_from.parse_error = None
@@ -2284,20 +2392,23 @@ def build_wiki_tools(
             return tool_result(
                 extracted=True,
                 changed=False,
+                duplicate=True,
                 source_id=refresh_from.id,
+                title=refresh_from.title,
+                url=refresh_from.source_url,
                 content_sha256=content_hash,
                 adapter=status.to_dict(),
                 message="来源内容未变化，保留当前不可变版本。",
             )
 
-        source_id = f"url_{uuid.uuid4().hex[:12]}"
-        if not title:
-            # 从 URL 路径提取标题
-            from urllib.parse import urlparse
-
-            parsed = urlparse(final_url)
-            path_parts = [p for p in parsed.path.strip("/").split("/") if p]
-            title = path_parts[-1] if path_parts else final_url
+        predecessor = refresh_from.id if refresh_from is not None else ""
+        identity = hashlib.sha256(f"{predecessor}\n{final_key}\n{content_hash}".encode()).hexdigest()
+        source_id = f"url_{identity[:24]}"
+        title = title or document.title or urlsplit(final_url).path.rstrip("/").rsplit("/", 1)[-1] or final_url
+        if platform == "web" and document.content_type not in {"text/html", "application/xhtml+xml"}:
+            kind = classify_file(urlsplit(final_url).path, document.content_type)
+            if kind != "asset":
+                source_kind = kind
 
         # 创建 RawSource
         raw = RawSource(
@@ -2306,7 +2417,7 @@ def build_wiki_tools(
             source_type="url",
             parsed_path="",
             source_url=final_url,
-            file_type="text/markdown" if platform == "youtube" else "text/html",
+            file_type=document.content_type,
             parse_status="pending",
             size=len(markdown_text.encode("utf-8")),
             created_at=time.time(),
@@ -2315,36 +2426,31 @@ def build_wiki_tools(
             source_kind=source_kind,
             source_platform=platform,
             adapter_name=status.adapter_name,
-            original_ref=final_url,
+            original_ref=url_key,
+            parser_version=WEB_PARSER_VERSION if platform != "youtube" else "",
+            web_anchors={anchor: heading for heading, anchor in document.anchors},
             extraction_state="available",
         )
-        store.save_raw(raw, owner_account_id=_owner(), kb_id=kb_id)
-        # 刷新出内容变化的新版本：旧版本被取代，默认检索与入库只认当前版本，
-        # 防止旧版本 Source 页继续参与搜索与综合。
+        try:
+            store.save_raw(raw, owner_account_id=_owner(), kb_id=kb_id)
+            _, page, _ = _save_parsed_source(
+                raw, markdown_text, kb_id,
+                log_message=f"抓取 URL 并发布全文 Source 页面 {source_id} ({title})",
+                deduplicate=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed publication must preserve the current page
+            try:
+                store.delete_raw(raw.id, _owner(), kb_id)
+            except Exception:  # noqa: BLE001
+                log.exception("清理未完成的网页来源失败 source=%s", raw.id)
+            detail = f"网页发布失败: {exc}"
+            return _failed_extraction("runtime_failed", detail, {**status.to_dict(), "detail": detail})
+
         if refresh_from is not None:
             refresh_from.superseded_by = raw.id
             refresh_from.last_refresh_at = time.time()
             refresh_from.last_refresh_error = None
             store.save_raw(refresh_from, owner_account_id=_owner(), kb_id=kb_id)
-        parsed_path, page, duplicate = _save_parsed_source(
-            raw,
-            markdown_text,
-            kb_id,
-            log_message=f"抓取 URL 并发布全文 Source 页面 {source_id} ({title})",
-        )
-        if duplicate is not None:
-            return tool_result(
-                extracted=True,
-                changed=refresh_from is not None,
-                source_id=source_id,
-                title=title,
-                url=final_url,
-                parsed_path=parsed_path,
-                duplicate=True,
-                duplicate_of=duplicate.id,
-                adapter=status.to_dict(),
-                message="URL 内容已保存，但与已有来源重复，未发布重复 Source 页面。",
-            )
 
         return tool_result(
             extracted=True,
@@ -2379,9 +2485,141 @@ def build_wiki_tools(
         raw = store.load_raw(source_id, owner_account_id=_owner(), kb_id=kb_id)
         if raw is None:
             return tool_error(f"Raw source 不存在: {source_id}")
+        if raw.adapter_name == "browser-dom":
+            return tool_error("这是浏览器会话快照，请重新打开标签页并选择「存入知识库」")
         if raw.source_type != "url" or not raw.source_url:
             return tool_error("只有带 source_url 的 URL RawSource 可以刷新")
         return await _capture_url(raw.source_url, raw.title, kb_id, refresh_from=raw)
+
+    web_import_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
+
+    def _web_import_path(kb_id: str, batch_id: str) -> Path:
+        return Path(store.get_vault_path(_owner(), kb_id)) / ".web-imports" / f"{batch_id}.json"
+
+    async def _authorize_site(scope: SiteScope) -> None:
+        await authorize_network_tool(
+            scope.seed,
+            tool_name="wiki_fetch_url",
+            workspace_store=workspace_store,
+            security_service=security_service,
+        )
+
+    async def _handle_map_site(args: dict[str, Any]) -> str:
+        kb_id = _kb_id(args)
+        try:
+            scope = SiteScope(str(args.get("url") or ""), str(args.get("path_prefix") or ""))
+            await _authorize_site(scope)
+            candidates, warnings = await asyncio.to_thread(discover_site, scope)
+        except (ValueError, OSError, ImportError, ToolError) as exc:
+            return tool_error(str(exc))
+        batch_id = uuid.uuid4().hex
+        path = _web_import_path(kb_id, batch_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        batch = {
+            "batch_id": batch_id, "entry_url": scope.seed, "path_prefix": scope.path_prefix,
+            "candidates": candidates, "pages": {}, "cancelled": False,
+        }
+        write_json_atomically(path, batch)
+        return tool_result(
+            batch_id=batch_id, candidates=candidates, path_prefix=scope.path_prefix,
+            warnings=warnings, next_action="ask_user_to_select_urls",
+        )
+
+    def _web_import_report(batch: dict[str, Any]) -> str:
+        pages = list(batch["pages"].values())
+        states = ("published", "duplicate", "failed", "pending")
+        counts = {state: sum(page["status"] == state for page in pages) for state in states}
+        next_action = "done"
+        if batch["cancelled"]:
+            next_action = "cancelled"
+        elif counts["pending"]:
+            next_action = "resume"
+        elif counts["failed"]:
+            next_action = "retry"
+        return tool_result(
+            batch_id=batch["batch_id"], pages=pages, counts=counts, cancelled=batch["cancelled"],
+            next_action=next_action,
+        )
+
+    async def _handle_import_site(args: dict[str, Any]) -> str:
+        batch_id = str(args.get("batch_id") or "")
+        action = str(args.get("action") or "")
+        kb_id = _kb_id(args)
+        try:
+            if uuid.UUID(batch_id).hex != batch_id:
+                raise ValueError
+        except ValueError:
+            return tool_error("无效的网页导入批次 ID")
+        path = _web_import_path(kb_id, batch_id)
+        if not path.is_file():
+            return tool_error("当前知识库中没有此网页导入批次")
+
+        def load_batch() -> dict[str, Any]:
+            return json.loads(path.read_text(encoding="utf-8"))
+
+        if action in {"status", "cancel"}:
+            batch = load_batch()
+            if action == "cancel":
+                batch["cancelled"] = True
+                write_json_atomically(path, batch)
+            return _web_import_report(batch)
+        if action not in {"start", "resume", "retry"}:
+            return tool_error("请选择 start、resume、retry、status 或 cancel")
+
+        lock = web_import_locks.setdefault((_owner(), kb_id, batch_id), asyncio.Lock())
+        if lock.locked():
+            return tool_error("该批次正在导入，可调用 status 或 cancel")
+        async with lock:
+            batch = load_batch()
+            pages = batch["pages"]
+            if action == "start":
+                urls = args.get("urls")
+                if not isinstance(urls, list) or not urls or not all(isinstance(url, str) for url in urls):
+                    return tool_error("请传入用户选择的候选 URL")
+                titles = {item["url"]: item["title"] for item in batch["candidates"]}
+                try:
+                    selected = dict.fromkeys(web_url_key(url) for url in urls)
+                except ValueError as exc:
+                    return tool_error(str(exc))
+                if not selected.keys() <= titles.keys():
+                    return tool_error("选中的 URL 必须来自该批次的候选列表")
+                for url in selected:
+                    pages.setdefault(url, {"url": url, "title": titles[url], "status": "pending"})
+            batch["cancelled"] = False
+            write_json_atomically(path, batch)
+            wanted_status = "failed" if action == "retry" else "pending"
+            pending = [url for url, page in pages.items() if page["status"] == wanted_status]
+            pending.sort(key=lambda url: pages[url].get("attempts", 0))
+            if not pending:
+                return _web_import_report(batch)
+            scope = SiteScope(batch["entry_url"], batch["path_prefix"])
+            try:
+                await _authorize_site(scope)
+                robots = await asyncio.to_thread(scope.robots)
+            except (ValueError, OSError, ImportError, ToolError) as exc:
+                return tool_error(str(exc), batch_id=batch_id)
+
+            def can_visit(url: str) -> bool:
+                return scope.contains(url) and robots.can_fetch(url, USER_AGENT)
+
+            for url in pending[:5]:
+                if load_batch()["cancelled"]:
+                    break
+                result = json.loads(await _capture_url(url, "", kb_id, url_allowed=can_visit))
+                batch = load_batch()
+                page = batch["pages"][url]
+                page["attempts"] = page.get("attempts", 0) + 1
+                if result.get("extracted"):
+                    state = "duplicate" if result.get("duplicate") else "published"
+                    page.update(
+                        status=state, source_id=result["source_id"],
+                        title=result.get("title") or page["title"], error=None,
+                    )
+                else:
+                    detail = result.get("error") or result.get("message") or "网页提取失败"
+                    page.update(status="failed", error=detail)
+                write_json_atomically(path, batch)
+            return _web_import_report(load_batch())
 
     async def _handle_digest(args: dict[str, Any]) -> str:
         topic = str(args.get("topic") or "").strip()
@@ -2419,6 +2657,8 @@ def build_wiki_tools(
         (_WIKI_PLAN_INGEST_SCHEMA, _handle_plan_ingest, True, "📋", "计划 Wiki 变更", "盘算《{source_title}》该写进哪些页面", "wiki plan ingest preview changes proposed pages"),
         (_WIKI_APPLY_INGEST_SCHEMA, _handle_apply_ingest, True, "✅", "执行 Wiki 变更", "把《{source_title}》的改动写进知识库", "wiki apply ingest write pages confirm plan"),
         (_WIKI_FETCH_URL_SCHEMA, _handle_fetch_url, True, "🌐", "抓取网页", "抓取网页 {url}", "wiki fetch url webpage scrape crawl import"),
+        (_WIKI_MAP_SITE_SCHEMA, _handle_map_site, True, "🌐", "发现文档网页", "查找 {url} 的文档页面", "wiki list website sitemap documentation import candidates"),
+        (_WIKI_IMPORT_SITE_SCHEMA, _handle_import_site, True, "📚", "批量导入网页", "处理网页导入批次", "wiki batch import website documentation selected urls"),
         (_WIKI_REFRESH_SOURCE_SCHEMA, _handle_refresh_source, True, "🔄", "刷新网页来源", "刷新网页《{source_title}》", "wiki refresh url source drift version"),
         (_WIKI_DIGEST_SCHEMA, _handle_digest, True, "🧠", "生成跨来源报告", "综合 {topic}", "wiki digest synthesis comparison multi source"),
         (_WIKI_CAPTURE_ATTACHMENT_SCHEMA, _handle_capture_attachment, False, "📎", "捕获 Wiki 附件", "捕获附件 {path}", "wiki capture attachment file import upload"),

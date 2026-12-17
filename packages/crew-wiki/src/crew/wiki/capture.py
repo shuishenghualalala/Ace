@@ -29,10 +29,13 @@ from crew.wiki.compiler import WikiCompiler
 from crew.wiki.config import WikiConfig
 from crew.wiki.multimodal import describe_media, is_image_mime, is_video_mime
 from crew.wiki.parser import (
+    WEB_HTML_LIMIT,
+    WEB_PARSER_VERSION,
     DocumentParseQualityError,
     MissingDependencyError,
     guess_mime_type,
     parse_document_from_bytes,
+    parse_web_html,
     validate_parsed_text,
 )
 from crew.wiki.schemas import RawSource, WikiPage
@@ -290,6 +293,7 @@ def save_parsed_source(
     kb_id: str,
     *,
     log_message: str,
+    deduplicate: bool = True,
 ) -> tuple[str, WikiPage | None, RawSource | None]:
     """统一保存解析文本，并在发布 Source 页面前完成内容去重。
 
@@ -315,11 +319,7 @@ def save_parsed_source(
     saved_raw = store.load_raw(raw.id, owner_account_id=owner_account_id, kb_id=kb_id)
     if saved_raw is not None:
         raw.content_sha256 = saved_raw.content_sha256
-    duplicate = store.check_source_duplicate(
-        raw,
-        owner_account_id=owner_account_id,
-        kb_id=kb_id,
-    )
+    duplicate = store.check_source_duplicate(raw, owner_account_id, kb_id) if deduplicate else None
     if not isinstance(duplicate, RawSource):
         duplicate = None
     raw.is_duplicate = duplicate is not None
@@ -352,6 +352,7 @@ def capture_text_source(
     source_platform: str = "",
     source_url: str = "",
     session_id: str = "",
+    html_base_url: str | None = None,
 ) -> CaptureTextResult:
     """把一段文本存为不可变 RawSource 并发布全文 Source 页面（重复内容只落库不发页）。
 
@@ -361,6 +362,15 @@ def capture_text_source(
     """
     if not title.strip() or not content.strip():
         raise CaptureValidationError("标题和内容不能为空")
+    document = None
+    if html_base_url is not None:
+        if len(content) > WEB_HTML_LIMIT:
+            raise CaptureValidationError("页面内容超出收藏上限，请复制所需正文后再保存")
+        try:
+            document = parse_web_html(content, source_url, base_url=html_base_url)
+        except (ValueError, MissingDependencyError, DocumentParseQualityError) as exc:
+            raise CaptureValidationError(str(exc)) from exc
+        content = document.markdown
     source_id = f"{source_type}_{uuid4().hex[:12]}"
     if source_type == "session":
         material_kind = "session"
@@ -382,6 +392,11 @@ def capture_text_source(
         adapter_name="builtin-session" if source_type == "session" else "builtin-text",
         source_url=str(source_url or "").strip() or None,
     )
+    if document is not None:
+        raw.adapter_name = "browser-dom"
+        raw.original_ref = raw.source_url
+        raw.parser_version = WEB_PARSER_VERSION
+        raw.web_anchors = {anchor: heading for heading, anchor in document.anchors}
     store.save_raw(raw, owner_account_id, kb_id)
     try:
         parsed_path, page, duplicate = save_parsed_source(
