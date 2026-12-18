@@ -32,6 +32,7 @@ import { registerSitePreviewProtocol } from './site-preview-protocol';
 import { installSitePreviewNavigation } from './site-preview-navigation';
 import { createExternalLinkBridge } from './external-link-bridge';
 import { authorizeOwnedImagePath, writeOwnedImageToClipboard } from './image-clipboard';
+import { installNativeEditContextMenu } from './edit-context-menu';
 import {
   managedGatewayModeEnv,
   resolveGatewayCrewHome,
@@ -1448,6 +1449,7 @@ function createWindow(previous?: BrowserWindow): void {
   focusOnReveal = focus;
   exhaustedRenderer = null;
   const contents = win.webContents;
+  installNativeEditContextMenu(contents);
   const senderId = contents.id;
   const expected = path.join(__dirname, '../assets/index.html');
   let startedNavigation = false;

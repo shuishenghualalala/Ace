@@ -14,6 +14,7 @@ import { backendApi, type BackendConfig, type ModelOption, type VendorProfileOpt
 import { __resetAllStoresForTest, configStore } from '../../src/ui/stores/stores';
 import {
   __setVendorCatalogForTest,
+  bindModelConfigModal,
   openModelConfigModal,
   readModelForm,
   renderConfigModels,
@@ -78,7 +79,10 @@ beforeEach(() => {
   __setVendorCatalogForTest(VENDORS);
   const template = document.createElement('template');
   template.innerHTML = desktopHtml;
-  document.body.replaceChildren(template.content.querySelector('#model-connect-overlay')!);
+  document.body.replaceChildren(
+    template.content.querySelector('#model-connect-overlay')!,
+    template.content.querySelector('#confirm-dialog')!,
+  );
 });
 
 describe('厂商模式', () => {
@@ -287,6 +291,53 @@ describe('目录请求与重试', () => {
     expect(readModelForm()).toMatchObject({
       provider: existing.provider, base_url: existing.base_url, model: existing.model,
     });
+  });
+});
+
+describe('未保存表单关闭保护', () => {
+  it('点击弹窗外部不会关闭或清空已填内容', () => {
+    bindModelConfigModal();
+    openModelConfigModal();
+    const input = el<HTMLInputElement>('cfg-model-api-key');
+    input.value = 'draft-key';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    el('model-connect-overlay').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(el('model-connect-overlay').hidden).toBe(false);
+    expect(input.value).toBe('draft-key');
+    expect(el('confirm-dialog').hidden).toBe(true);
+  });
+
+  it('关闭有改动的表单时可继续编辑，也可确认放弃', async () => {
+    bindModelConfigModal();
+    openModelConfigModal();
+    const input = el<HTMLInputElement>('cfg-model-api-key');
+    input.value = 'draft-key';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    el('model-connect-close').click();
+    expect(el('confirm-dialog').hidden).toBe(false);
+    expect(el('confirm-title').textContent).toBe('放弃未保存的修改？');
+    el('confirm-cancel').click();
+    await vi.waitFor(() => expect(el('confirm-dialog').hidden).toBe(true));
+    expect(el('model-connect-overlay').hidden).toBe(false);
+    expect(input.value).toBe('draft-key');
+
+    el('model-connect-close').click();
+    el('confirm-ok').click();
+    await vi.waitFor(() => expect(el('model-connect-overlay').hidden).toBe(true));
+    expect(input.value).toBe('');
+  });
+
+  it('没有改动时关闭不弹确认', () => {
+    bindModelConfigModal();
+    openModelConfigModal();
+
+    el('model-connect-close').click();
+
+    expect(el('model-connect-overlay').hidden).toBe(true);
+    expect(el('confirm-dialog').hidden).toBe(true);
   });
 });
 

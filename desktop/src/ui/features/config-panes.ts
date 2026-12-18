@@ -419,6 +419,7 @@ interface ModelFormDraft {
   model: ModelOption | undefined;
   changed: boolean;
   saving: boolean;
+  closing: boolean;
 }
 
 let modelFormDraft: ModelFormDraft | null = null;
@@ -747,13 +748,32 @@ function closeModelConfigModal(): void {
   if (apiKey) apiKey.value = '';
 }
 
+async function requestCloseModelConfigModal(): Promise<void> {
+  const draft = modelFormDraft;
+  if (!draft || draft.saving || draft.closing) return;
+  if (!draft.changed) {
+    closeModelConfigModal();
+    return;
+  }
+  draft.closing = true;
+  const discard = await showConfirmDialog({
+    title: '放弃未保存的修改？',
+    message: '当前填写内容尚未保存，关闭后需要重新填写。',
+    confirmText: '放弃修改',
+    cancelText: '继续编辑',
+  });
+  if (modelFormDraft !== draft) return;
+  draft.closing = false;
+  if (discard) closeModelConfigModal();
+}
+
 /** 打开模型配置弹层（新增或编辑）。不可编辑的内置模型不允许打开。 */
 export function openModelConfigModal(model?: ModelOption): void {
   if (modelFormDraft?.saving || (model && !(model.editable ?? !model.builtin))) return;
   const overlay = $('#model-connect-overlay') as HTMLElement | null;
   if (!overlay) return;
   bindModelFormOnce();
-  const draft: ModelFormDraft = { model, changed: false, saving: false };
+  const draft: ModelFormDraft = { model, changed: false, saving: false, closing: false };
   modelFormDraft = draft;
   fillModelForm(model);
   const apiKey = document.querySelector<HTMLInputElement>('#cfg-model-api-key');
@@ -851,10 +871,7 @@ function bindModelFormOnce(): void {
 
 export function bindModelConfigModal(): void {
   bindModelFormOnce();
-  document.getElementById('model-connect-close')?.addEventListener('click', closeModelConfigModal);
-  document.getElementById('model-connect-overlay')?.addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) closeModelConfigModal();
-  });
+  document.getElementById('model-connect-close')?.addEventListener('click', () => void requestCloseModelConfigModal());
   document.getElementById('cfg-model-add')?.addEventListener('click', () => openModelConfigModal());
   document.getElementById('cfg-model-delete')?.addEventListener('click', async () => {
     const id = (document.getElementById('cfg-model-id') as HTMLInputElement | null)?.value.trim() || '';
