@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackendConfig, ModelOption } from '../../src/ui/backend-client';
 import { hasUserConfiguredModel, startModelTour } from '../../src/ui/features/model-tour';
+import { createSettingsIntegrationView } from '../../src/ui/features/settings-integrations';
 import { startWikiTour } from '../../src/ui/features/wiki-tour';
 
 function config(profiles: ModelOption[]): BackendConfig {
@@ -59,9 +60,7 @@ describe('model tour flow', () => {
       <button id="settings-btn">设置</button>
       <div id="settings-modal">
         <button data-settings-pane="model">模型</button>
-        <section id="settings-pane-model" hidden>
-          <button id="cfg-model-add">添加模型</button>
-        </section>
+        <section id="settings-pane-model" hidden></section>
       </div>
       <div id="model-connect-overlay" hidden><form id="cfg-model-form"><input id="cfg-model-id" /></form></div>
     `;
@@ -69,12 +68,21 @@ describe('model tour flow', () => {
     const nav = document.querySelector<HTMLElement>('[data-settings-pane="model"]')!;
     const pane = document.getElementById('settings-pane-model')!;
     const overlay = document.getElementById('model-connect-overlay')!;
+    const modelIntegration = createSettingsIntegrationView({
+      kind: 'model',
+      title: '模型',
+      description: '管理对话模型、接口能力和当前默认配置。',
+      primaryAction: { id: 'cfg-model-add', label: '添加模型' },
+      onPrimaryAction: () => { overlay.hidden = false; },
+      onSelect: vi.fn(),
+      onAction: vi.fn(),
+    });
+    pane.append(modelIntegration.element);
     document.getElementById('settings-btn')!.addEventListener('click', () => modal.classList.add('show'));
     nav.addEventListener('click', () => {
       nav.classList.add('is-active');
       pane.hidden = false;
     });
-    document.getElementById('cfg-model-add')!.addEventListener('click', () => { overlay.hidden = false; });
 
     document.querySelectorAll<HTMLElement>('#settings-btn, [data-settings-pane="model"], #cfg-model-add, #cfg-model-id')
       .forEach((element) => {

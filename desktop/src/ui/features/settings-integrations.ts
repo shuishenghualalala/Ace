@@ -41,7 +41,7 @@ export function createSettingsIntegrationView(options: {
   kind?: 'model' | 'channel' | 'mcp';
   title: string;
   description: string;
-  primaryAction?: { label: string; icon?: IconId };
+  primaryAction?: { id?: string; label: string; icon?: IconId };
   onPrimaryAction?: () => void;
   onSelect(id: string): void;
   onAction(actionId: string, itemId: string): void;
@@ -71,6 +71,7 @@ export function createSettingsIntegrationView(options: {
   if (options.primaryAction) {
     const primary = document.createElement('button');
     primary.type = 'button';
+    if (options.primaryAction.id) primary.id = options.primaryAction.id;
     primary.className = 'mw-button mw-button--primary mw-button--default';
     primary.dataset.integrationPrimary = '';
     primary.append(

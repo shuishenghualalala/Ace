@@ -305,7 +305,7 @@ function ensureModelIntegrationView(): SettingsIntegrationView | null {
       kind: 'model',
       title: '模型',
       description: '管理对话模型、接口能力和当前默认配置。',
-      primaryAction: { label: '添加模型' },
+      primaryAction: { id: 'cfg-model-add', label: '添加模型' },
       onPrimaryAction: () => openModelConfigModal(),
       onSelect: (id) => {
         const model = (state.config?.model_profiles ?? state.config?.models ?? [])
